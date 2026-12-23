@@ -2,6 +2,7 @@ package az.pdr.earning
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -52,12 +53,12 @@ class MainActivity : ComponentActivity() {
         thread {
             Probe.check(this, "فتح")
             val p = Probe.read(this)
-            val works = Probe.works(this)
+            val name = if (p == null) NO_NAME else Probe.ssid()
             val next = Screen(
                 print = p,
-                name = if (p == null) "—" else Probe.ssid(),
-                atWork = p != null && works.any { p.matches(it) },
-                works = works.size,
+                name = name,
+                atWork = Probe.isWork(this, name, p),
+                works = Probe.count(this),
                 exempt = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 log = Probe.log(this)
             )
@@ -67,13 +68,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        Probe.arm(this)
+        WatchService.start(this, "فتح")
         refresh()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent {
             val colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
             MaterialTheme(colorScheme = colors) {
@@ -105,13 +107,13 @@ class MainActivity : ComponentActivity() {
             Text("الاسم (root): ${s.name}")
             s.print?.let { Text(it.save(), style = ltr, modifier = wide) }
             Button(
-                onClick = { s.print?.let { Probe.addWork(this@MainActivity, it); refresh() } },
+                onClick = { s.print?.let { Probe.addWork(this@MainActivity, s.name, it); WatchService.start(this@MainActivity, "فتح"); refresh() } },
                 enabled = s.print != null && !s.atWork,
                 modifier = wide
             ) { Text("هذه شبكة العمل") }
             Text("شبكات العمل المحفوظة: ${s.works}")
             OutlinedButton(
-                onClick = { Probe.forgetWorks(this@MainActivity); refresh() },
+                onClick = { Probe.forgetWorks(this@MainActivity); WatchService.start(this@MainActivity, "فتح"); refresh() },
                 enabled = s.works > 0,
                 modifier = wide
             ) { Text("نسيان شبكات العمل") }
