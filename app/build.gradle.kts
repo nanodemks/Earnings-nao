@@ -7,7 +7,9 @@ val build = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
 
 android {
     namespace = "az.pdr.earning"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "az.pdr.earning"
