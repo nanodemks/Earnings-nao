@@ -19,6 +19,13 @@ android {
         versionName = "0.$build"
         ndk { abiFilters += "arm64-v8a" }
     }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = true
