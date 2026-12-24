@@ -48,6 +48,7 @@ data class Screen(
 
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf(Screen())
+    private var importing by mutableStateOf(false)
 
     private fun refresh() {
         thread {
@@ -80,7 +81,10 @@ class MainActivity : ComponentActivity() {
             val colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
             MaterialTheme(colorScheme = colors) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    Scaffold { insets -> Diagnostics(Modifier.padding(insets)) }
+                    Scaffold { insets ->
+                        if (importing) ImportScreen(Modifier.padding(insets)) { importing = false }
+                        else Diagnostics(Modifier.padding(insets))
+                    }
                 }
             }
         }
@@ -96,6 +100,7 @@ class MainActivity : ComponentActivity() {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("تشخيص الواي فاي · ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge)
+            Button(onClick = { importing = true }, modifier = wide) { Text("استيراد") }
             Text(
                 when {
                     s.print == null -> "لا يوجد واي فاي"
