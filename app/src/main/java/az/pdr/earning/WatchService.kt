@@ -1,6 +1,5 @@
 package az.pdr.earning
 
-import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,7 +17,6 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
-import android.os.SystemClock
 
 private const val CHANNEL = "watch"
 private const val ID = 1
@@ -26,6 +24,7 @@ private const val ID = 1
 class WatchService : Service() {
     private val thread = HandlerThread("watch")
     private lateinit var handler: Handler
+    private var shown: String? = null
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
@@ -49,7 +48,6 @@ class WatchService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val source = intent?.getStringExtra("source") ?: "تشغيل"
         handler.post { update(source) }
-        schedule()
         return START_STICKY
     }
 
@@ -63,6 +61,8 @@ class WatchService : Service() {
 
     private fun update(source: String, skip: Network? = null) {
         val text = if (Probe.check(this, source, skip)) "على شبكة العمل" else "خارج العمل"
+        if (text == shown) return
+        shown = text
         getSystemService(NotificationManager::class.java).notify(ID, notification(text))
     }
 
@@ -75,15 +75,6 @@ class WatchService : Service() {
             PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         )
         .build()
-
-    private fun schedule() {
-        val wake = Intent(this, ProbeReceiver::class.java).setAction("poll")
-        getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
-            AlarmManager.ELAPSED_REALTIME_WAKEUP,
-            SystemClock.elapsedRealtime() + 15 * 60_000L,
-            PendingIntent.getBroadcast(this, 0, wake, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        )
-    }
 
     companion object {
         fun start(c: Context, source: String) {
@@ -98,6 +89,6 @@ class WatchService : Service() {
 
 class ProbeReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
-        WatchService.start(c, if (intent.action == "poll") "منبّه" else "تشغيل")
+        WatchService.start(c, "تشغيل")
     }
 }
