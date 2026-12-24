@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,18 +40,26 @@ import java.util.Locale
 fun ImportScreen(modifier: Modifier, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var summary by remember { mutableStateOf<Summary?>(null) }
+    var file by remember { mutableStateOf<Pair<String, Snapshot>?>(null) }
+    var saved by remember { mutableStateOf<Summary?>(null) }
+    var confirm by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var locked by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { Store.load(context)?.let(Backup::summarize) } }
+            .onSuccess { saved = it }
+            .onFailure { message = "تعذرت قراءة المحفوظ: ${it.message}" }
+    }
 
     fun load(text: String, key: String?) {
         scope.launch {
             message = "جارٍ القراءة…"
             val result = withContext(Dispatchers.Default) {
-                runCatching { Backup.read(if (key == null) text else Backup.decrypt(text, key)) }
+                runCatching { Backup.parse(if (key == null) text else Backup.decrypt(text, key)) }
             }
-            summary = result.getOrNull()
+            file = result.getOrNull()?.let { text to it }
             message = when {
                 result.isSuccess -> ""
                 key != null -> "تعذر فتح الملف. تأكد من كلمة السر وأعد اختياره."
@@ -59,9 +68,26 @@ fun ImportScreen(modifier: Modifier, onBack: () -> Unit) {
         }
     }
 
+    fun save(text: String, snapshot: Snapshot) {
+        scope.launch {
+            message = "جارٍ الحفظ…"
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    Store.save(context, snapshot, text)
+                    Backup.summarize(Store.load(context)!!)
+                }
+            }.onSuccess {
+                saved = it
+                file = null
+                message = if (it == Backup.summarize(snapshot)) "✓ حُفظ، والمحفوظ يطابق الملف."
+                else "تنبيه: المحفوظ لا يطابق الملف."
+            }.onFailure { message = "تعذر الحفظ: ${it.message}" }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        summary = null
+        file = null
         message = ""
         runCatching {
             val text = context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
@@ -76,12 +102,32 @@ fun ImportScreen(modifier: Modifier, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text("مطابقة الاستيراد", style = MaterialTheme.typography.titleLarge)
-        Text("للمطابقة فقط: لا يُحفظ شيء.")
+        Text("اختر ملفًا وطابق أرقامه، ثم احفظه.")
         Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
             Text("اختيار ملف النسخة")
         }
         if (message.isNotEmpty()) Text(message)
-        summary?.let { Report(it) }
+        val chosen = file
+        if (chosen != null) {
+            val (text, snapshot) = chosen
+            Text("من الملف (لم يُحفظ بعد)", style = MaterialTheme.typography.titleMedium)
+            Button(
+                onClick = { confirm = true },
+                enabled = snapshot.oddRates == 0,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("حفظ في التطبيق") }
+            Report(Backup.summarize(snapshot))
+            if (confirm) AlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text("حفظ البيانات؟") },
+                text = { Text("ستستبدل ${snapshot.records.size} سجلًا من الملف البيانات المحفوظة في التطبيق الجديد.") },
+                confirmButton = { TextButton(onClick = { confirm = false; save(text, snapshot) }) { Text("حفظ") } },
+                dismissButton = { TextButton(onClick = { confirm = false }) { Text("إلغاء") } }
+            )
+        } else saved?.let {
+            Text("المحفوظ في التطبيق", style = MaterialTheme.typography.titleMedium)
+            Report(it)
+        }
         OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("رجوع") }
     }
 
