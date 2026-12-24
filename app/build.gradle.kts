@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 val build = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
@@ -40,6 +41,9 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.room3:room3-runtime:3.0.3")
+    implementation("androidx.sqlite:sqlite-framework:2.7.1")
+    ksp("androidx.room3:room3-compiler:3.0.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
 }
