@@ -10,6 +10,7 @@ import androidx.room3.Query
 import androidx.room3.Room
 import androidx.room3.RoomDatabase
 import androidx.room3.Transaction
+import androidx.room3.Update
 import androidx.sqlite.driver.AndroidSQLiteDriver
 import java.io.File
 
@@ -76,6 +77,7 @@ abstract class StoreDao {
     @Insert abstract suspend fun addMeta(row: MetaRow)
 
     @Insert abstract suspend fun addRecord(row: RecordRow): Long
+    @Update abstract suspend fun updateRecord(row: RecordRow)
     @Query("DELETE FROM records WHERE n = :n") abstract suspend fun removeRecord(n: Long)
 
     @Transaction
@@ -119,8 +121,12 @@ object Store {
         File(c.filesDir, "import-original.json").writeText(original)
     }
 
-    suspend fun add(c: Context, row: RecordRow): Long {
+    suspend fun put(c: Context, row: RecordRow): Long {
         val dao = dao(c)
+        if (row.n != 0L) {
+            dao.updateRecord(row)
+            return row.n
+        }
         if (dao.header() == null) dao.addMeta(MetaRow("{}"))
         return dao.addRecord(row)
     }

@@ -2,18 +2,15 @@ package az.pdr.earning
 
 import android.app.TimePickerDialog
 import android.content.Context
-import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
@@ -21,12 +18,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.Locale
-import kotlin.math.roundToInt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class Shift(val date: String, val start: String, val brk: Double = 0.0, val breakAt: Long = 0) {
     fun began() = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(start))
@@ -109,88 +101,18 @@ fun ShiftBar(state: ShiftState, now: Long) {
             delay(7000)
             state.undo = null
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(undo.text, Modifier.weight(1f))
-            Tap({ undo.run(); state.undo = null }, p.card) { Text("تراجع", fontWeight = FontWeight.Bold) }
+        Surface(shape = RoundedCornerShape(16.dp), color = p.card, contentColor = p.ink, shadowElevation = 6.dp) {
+            Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(undo.text, Modifier.weight(1f))
+                Tap({ undo.run(); state.undo = null }, p.card) { Text("تراجع", fontWeight = FontWeight.Bold) }
+            }
         }
     }
     val s = state.shift ?: return
-    if (now - s.began() > 16 * 3_600_000L) Text("مضى وقت طويل على الدخول. تأكد من وقت الخروج.", color = p.red, fontSize = 12.sp)
+    if (now - s.began() > 16 * 3_600_000L) Text("مضى وقت طويل على الدخول. تأكد من وقت الخروج.", Modifier.background(p.card, RoundedCornerShape(8.dp)).padding(8.dp, 4.dp), color = p.red, fontSize = 12.sp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Tap({ pickTime(context, s.start, state::setStart) }, p.card) { Text("دخلت ${ltr(s.start)} ✎") }
         Tap(state::toggleBreak, p.card) { Text(if (s.breakAt > 0) "أنهِ الاستراحة" else "استراحة") }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ShiftSheet(state: ShiftState, shift: Shift, currency: String, rate: Int, scope: CoroutineScope, onChanged: () -> Unit) {
-    val p = LocalPalette.current
-    val context = LocalContext.current
-    val opened = remember { System.currentTimeMillis() }
-    val over = opened - shift.began() > 24 * 3_600_000L
-    var end by remember { mutableStateOf(if (over) "" else timeNow()) }
-    var brk by remember { mutableStateOf(shift.breakMins(opened).roundToInt().takeIf { it > 0 }?.toString() ?: "") }
-    var saving by remember { mutableStateOf(false) }
-    val pause = brk.toIntOrNull() ?: 0
-    val mins = if (end.isEmpty()) 0 else workedMins(shift.start, end, pause)
-    val row = RecordRow(0, opened, "work", shift.date, shift.start, end, pause.toDouble(), mins.toDouble(), rate, 0, false, "", 0)
-
-    fun save() {
-        saving = true
-        scope.launch {
-            runCatching { withContext(Dispatchers.IO) { Store.add(context, row) } }
-                .onSuccess { id ->
-                    state.sheet = false
-                    state.put(null)
-                    onChanged()
-                    state.undo = Undo("حُفظ اليوم") {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { Store.remove(context, id) }
-                            state.put(shift)
-                            onChanged()
-                        }
-                    }
-                }
-                .onFailure {
-                    saving = false
-                    Toast.makeText(context, "تعذر الحفظ: ${it.message}", Toast.LENGTH_LONG).show()
-                }
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = { state.sheet = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = p.card, contentColor = p.ink
-    ) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Column(Modifier.padding(16.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("تسجيل الخروج", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ pickTime(context, shift.start, state::setStart) }, Modifier.weight(1f)) {
-                        Text("الدخول ${ltr(shift.start)}")
-                    }
-                    OutlinedButton({ pickTime(context, end) { end = it } }, Modifier.weight(1f)) {
-                        Text("الخروج ${ltr(end.ifEmpty { "--:--" })}")
-                    }
-                }
-                if (over) Text("مضى أكثر من 24 ساعة على الدخول. اختر وقت الخروج الصحيح.", color = p.red, fontSize = 12.sp)
-                OutlinedTextField(
-                    brk, { brk = it.filter(Char::isDigit).take(4) }, Modifier.fillMaxWidth(),
-                    label = { Text("الاستراحة بالدقائق") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (end.isEmpty()) "" else if (mins > 0) "المدة ${ltr(clock(mins))}" else "راجع الوقت أو الاستراحة")
-                    if (mins > 0) Text(ltr("${num(pay(row))} $currency"), color = p.money, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                }
-                Button(
-                    ::save, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = mins > 0 && !saving,
-                    colors = ButtonDefaults.buttonColors(containerColor = p.green, contentColor = p.onGreen)
-                ) { Text("احفظ اليوم", fontWeight = FontWeight.Bold) }
-                TextButton(state::drop) { Text("ألغِ الوردية", color = p.red) }
-            }
-        }
-    }
-}

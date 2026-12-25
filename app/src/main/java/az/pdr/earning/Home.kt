@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,7 +48,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.withContext
 
 private val number = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
-private val day = DateTimeFormatter.ofPattern("EEEE، d MMMM", Locale.forLanguageTag("ar"))
+internal val day = DateTimeFormatter.ofPattern("EEEE، d MMMM", Locale.forLanguageTag("ar"))
 internal fun num(cents: Long) = number.format(cents / 100.0)
 internal fun ltr(text: String) = "\u2066$text\u2069"
 internal fun pay(r: RecordRow) = if (r.remote) r.cents else Math.round(r.mins * r.rate * 100 / 60)
@@ -68,7 +69,10 @@ fun Home(onSettings: () -> Unit) {
     }
     val soon: () -> Unit = { Toast.makeText(context, "يعمل في مرحلة لاحقة", Toast.LENGTH_SHORT).show() }
 
-    Scaffold(containerColor = p.bg, contentColor = p.ink, bottomBar = { Dock(soon, shifts) }) { insets ->
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<RecordRow?>(null) }
+
+    Scaffold(containerColor = p.bg, contentColor = p.ink, bottomBar = { Dock(soon, shifts) { adding = true } }) { insets ->
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -93,14 +97,17 @@ fun Home(onSettings: () -> Unit) {
                 val jobs = s.jobs.filter { it.batch == 0L && it.deletedAt == 0L }.groupBy { it.date }
                 val days = (records.keys + jobs.keys).sortedDescending()
                 if (days.isEmpty()) item { Text("لا سجلات في الفترة الحالية.", color = p.sub) }
-                items(days, key = { it }) { Day(it, records[it].orEmpty(), jobs[it].orEmpty(), s.currency) }
+                items(days, key = { it }) { Day(it, records[it].orEmpty(), jobs[it].orEmpty(), s.currency) { row -> editing = row } }
             }
         }
     }
     val open = shifts.shift
-    if (shifts.sheet && open != null) {
+    if (adding || editing != null || (shifts.sheet && open != null)) {
         val rate = data?.let { JSONObject(it.header).optInt("rate", 10) }?.takeIf { it > 0 } ?: 10
-        ShiftSheet(shifts, open, data?.currency ?: "DH", rate, scope) { version++ }
+        RecordSheet(
+            shifts, editing, if (shifts.sheet) open else null, data, rate, scope,
+            onClose = { adding = false; editing = null; shifts.sheet = false }
+        ) { version++ }
     }
 }
 
@@ -133,7 +140,7 @@ private fun Stat(label: String, value: String, color: Color, modifier: Modifier)
 }
 
 @Composable
-private fun Day(date: String, records: List<RecordRow>, jobs: List<JobRow>, currency: String) {
+private fun Day(date: String, records: List<RecordRow>, jobs: List<JobRow>, currency: String, onEdit: (RecordRow) -> Unit) {
     val p = LocalPalette.current
     val wage = records.filter { it.type == "work" }.sumOf { pay(it) }
     val total = jobs.sumOf { it.cents }
@@ -160,7 +167,8 @@ private fun Day(date: String, records: List<RecordRow>, jobs: List<JobRow>, curr
                         if (!work) "كريدي" else if (r.remote) "عمل عن بعد" else "عمل بالمحل",
                         if (work) "+${num(pay(r))}" else "−${num(r.cents)}",
                         if (work) p.money else p.red,
-                        if (work && r.startTime.isNotEmpty() && r.endTime.isNotEmpty()) ltr("${r.startTime}–${r.endTime}") else r.note
+                        if (work && r.startTime.isNotEmpty() && r.endTime.isNotEmpty()) ltr("${r.startTime}–${r.endTime}") else r.note,
+                        { onEdit(r) }
                     )
                 }
             }
@@ -190,10 +198,10 @@ private fun Side(title: String, dot: Color, total: String, back: Color, modifier
 }
 
 @Composable
-private fun Entry(index: Int, name: String, amount: String, color: Color, sub: String) {
+private fun Entry(index: Int, name: String, amount: String, color: Color, sub: String, onClick: (() -> Unit)? = null) {
     val p = LocalPalette.current
     Column(
-        Modifier.fillMaxWidth().drawBehind {
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).drawBehind {
             if (index > 0) drawLine(
                 p.edge, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx(),
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f))
@@ -209,7 +217,7 @@ private fun Entry(index: Int, name: String, amount: String, color: Color, sub: S
 }
 
 @Composable
-private fun Dock(soon: () -> Unit, shifts: ShiftState) {
+private fun Dock(soon: () -> Unit, shifts: ShiftState, onAdd: () -> Unit) {
     val p = LocalPalette.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(shifts.shift) {
@@ -219,7 +227,7 @@ private fun Dock(soon: () -> Unit, shifts: ShiftState) {
         }
     }
     Column(
-        Modifier.background(p.bg).navigationBarsPadding().padding(14.dp, 8.dp),
+        Modifier.navigationBarsPadding().padding(14.dp, 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         ShiftBar(shifts, now)
@@ -237,10 +245,10 @@ private fun Dock(soon: () -> Unit, shifts: ShiftState) {
                     )
                 }
             }
-            Tap(soon, p.card, shadow = 2) { Text("···", fontWeight = FontWeight.Bold) }
+            Tap(onAdd, p.card, Modifier.semantics { contentDescription = "إضافة سجل" }, shadow = 4) { Text("···", fontWeight = FontWeight.Bold) }
             Tap(soon, p.green, ink = p.onGreen, shadow = 4) { Text("+ عنصر", fontWeight = FontWeight.Bold) }
         }
-        Surface(shape = RoundedCornerShape(26.dp), color = p.card, contentColor = p.ink, border = BorderStroke(1.dp, p.edge)) {
+        Surface(shape = RoundedCornerShape(26.dp), color = p.card, contentColor = p.ink, border = BorderStroke(1.dp, p.edge), shadowElevation = 8.dp) {
             Row(Modifier.padding(4.dp)) {
                 listOf(
                     "اليوم" to "M6 3h12v18H6zM9 8h6M9 12h6M9 16h4",
@@ -292,7 +300,7 @@ internal fun Tap(
 }
 
 @Composable
-private fun Glyph(data: String) {
+internal fun Glyph(data: String) {
     val color = LocalContentColor.current
     val path = remember(data) { PathParser().parsePathString(data).toPath() }
     Canvas(Modifier.size(20.dp)) {
