@@ -3,6 +3,7 @@ package az.pdr.earning
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -28,6 +29,18 @@ class AppPrefs(context: Context) {
         private set
 
     var shareIncludeJobPrices by mutableStateOf(prefs.getBoolean("share_job_prices", true))
+        private set
+
+    var hideDueAmount by mutableStateOf(prefs.getBoolean("hide_due_amount", false))
+        private set
+
+    var autoBackupEnabled by mutableStateOf(prefs.getBoolean("auto_backup_enabled", true))
+        private set
+
+    var lastManualBackupMs by mutableLongStateOf(prefs.getLong("last_manual_backup_ms", 0L))
+        private set
+
+    var lastAutoBackupMs by mutableLongStateOf(prefs.getLong("last_auto_backup_ms", 0L))
         private set
 
     private var hideCreditScopes by mutableStateOf(prefs.getStringSet("share_hide_credit", emptySet())?.toSet() ?: emptySet())
@@ -81,4 +94,27 @@ class AppPrefs(context: Context) {
         }
         editor.apply()
     }
+
+    fun toggleHideDueAmount() {
+        hideDueAmount = !hideDueAmount
+        prefs.edit().putBoolean("hide_due_amount", hideDueAmount).apply()
+    }
+
+    fun updateAutoBackupEnabled(enabled: Boolean) {
+        autoBackupEnabled = enabled
+        prefs.edit().putBoolean("auto_backup_enabled", enabled).apply()
+    }
+
+    fun recordManualBackup(timestampMs: Long = System.currentTimeMillis()) {
+        lastManualBackupMs = timestampMs
+        prefs.edit().putLong("last_manual_backup_ms", timestampMs).apply()
+    }
+
+    fun recordAutoBackup(timestampMs: Long = System.currentTimeMillis()) {
+        lastAutoBackupMs = timestampMs
+        prefs.edit().putLong("last_auto_backup_ms", timestampMs).apply()
+    }
+
+    fun isManualBackupOverdue(nowMs: Long = System.currentTimeMillis(), days: Int = 7): Boolean =
+        lastManualBackupMs > 0L && (nowMs - lastManualBackupMs) >= days * 86_400_000L
 }

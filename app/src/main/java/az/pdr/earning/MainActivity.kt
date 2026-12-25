@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -33,10 +34,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 
-private enum class AppRoute { HOME, CALENDAR, SUMMARY, ARCHIVE, SETTINGS, TAGS, TRASH, IMPORT, DIAGNOSTICS }
+private enum class AppRoute { HOME, CALENDAR, SUMMARY, ARCHIVE, SETTINGS, BACKUP, SECURITY, TAGS, TRASH, IMPORT, DIAGNOSTICS }
 
 data class ProbeScreen(
     val print: Print? = null,
@@ -49,6 +51,17 @@ data class ProbeScreen(
 
 class MainActivity : ComponentActivity() {
     private var probeScreen by mutableStateOf(ProbeScreen())
+    private var stoppedAtMs = 0L
+    private var locked by mutableStateOf(false)
+    private lateinit var securityPrefs: SecurityPrefs
+
+    private fun applySecureFlag() {
+        if (::securityPrefs.isInitialized && securityPrefs.hideRecents) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
 
     private fun refreshProbe() {
         thread {
@@ -67,14 +80,34 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::securityPrefs.isInitialized && securityPrefs.hasPin && stoppedAtMs > 0L) {
+            val elapsedMs = System.currentTimeMillis() - stoppedAtMs
+            if (elapsedMs >= securityPrefs.lockAfterSeconds * 1000L) {
+                locked = true
+            }
+        }
+        stoppedAtMs = 0L
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAtMs = System.currentTimeMillis()
+    }
+
     override fun onResume() {
         super.onResume()
+        applySecureFlag()
         WatchService.start(this, "فتح")
         refreshProbe()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        securityPrefs = SecurityPrefs(this)
+        locked = securityPrefs.hasPin
+        applySecureFlag()
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
@@ -85,8 +118,14 @@ class MainActivity : ComponentActivity() {
             var loadMessage by remember { mutableStateOf("جارٍ القراءة…") }
             var version by remember { mutableIntStateOf(0) }
 
+            LaunchedEffect(appPrefs.autoBackupEnabled) {
+                if (appPrefs.autoBackupEnabled) BackupManager.scheduleDaily(context)
+                else BackupManager.cancelDaily(context)
+            }
+
             LaunchedEffect(version) {
-                withContext(Dispatchers.IO) { runCatching { Store.load(context) } }
+                val loaded = withContext(Dispatchers.IO) { runCatching { Store.load(context) } }
+                loaded
                     .onSuccess {
                         data = it
                         loadMessage = if (it == null) "لا توجد بيانات. يمكنك استيراد نسختك أو إضافة أول سجل." else ""
@@ -94,6 +133,13 @@ class MainActivity : ComponentActivity() {
                     .onFailure {
                         loadMessage = "تعذرت قراءة البيانات: ${it.message}"
                     }
+                val snap = loaded.getOrNull()
+                if (version > 0 && snap != null && appPrefs.autoBackupEnabled) {
+                    delay(1200)
+                    withContext(Dispatchers.IO) {
+                        runCatching { BackupManager.saveLocalBackup(context, snap, BackupKind.AUTO) }
+                    }
+                }
             }
 
             val selectTab: (NavTab) -> Unit = { tab ->
@@ -106,17 +152,23 @@ class MainActivity : ComponentActivity() {
             }
 
             AppTheme(themeMode = appPrefs.themeMode) {
-                when (route) {
-                    AppRoute.HOME -> Home(
-                        data = data,
-                        loadMessage = loadMessage,
-                        appPrefs = appPrefs,
-                        shifts = shifts,
-                        onDataChanged = { version++ },
-                        onSettings = { route = AppRoute.SETTINGS },
-                        onImport = { route = AppRoute.IMPORT },
-                        onSelectTab = selectTab
+                if (locked && securityPrefs.hasPin) {
+                    LockScreen(
+                        securityPrefs = securityPrefs,
+                        onUnlocked = { locked = false }
                     )
+                } else {
+                    when (route) {
+                        AppRoute.HOME -> Home(
+                            data = data,
+                            loadMessage = loadMessage,
+                            appPrefs = appPrefs,
+                            shifts = shifts,
+                            onDataChanged = { version++ },
+                            onSettings = { route = AppRoute.SETTINGS },
+                            onImport = { route = AppRoute.IMPORT },
+                            onSelectTab = selectTab
+                        )
 
                     AppRoute.CALENDAR -> {
                         BackHandler { route = AppRoute.HOME }
@@ -161,9 +213,31 @@ class MainActivity : ComponentActivity() {
                             onDataChanged = { version++ },
                             onTags = { route = AppRoute.TAGS },
                             onTrash = { route = AppRoute.TRASH },
+                            onBackup = { route = AppRoute.BACKUP },
+                            onSecurity = { route = AppRoute.SECURITY },
                             onImport = { route = AppRoute.IMPORT },
                             onDiagnostics = { route = AppRoute.DIAGNOSTICS },
                             onBack = { route = AppRoute.HOME }
+                        )
+                    }
+
+                    AppRoute.BACKUP -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                        BackupScreen(
+                            modifier = Modifier.padding(insets),
+                            appPrefs = appPrefs,
+                            data = data,
+                            onDataChanged = { version++ },
+                            onImportFile = { route = AppRoute.IMPORT },
+                            onBack = { route = AppRoute.SETTINGS }
+                        )
+                    }
+
+                    AppRoute.SECURITY -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                        SecurityScreen(
+                            modifier = Modifier.padding(insets),
+                            securityPrefs = securityPrefs,
+                            onSecurityChanged = { applySecureFlag() },
+                            onBack = { route = AppRoute.SETTINGS }
                         )
                     }
 
@@ -201,6 +275,7 @@ class MainActivity : ComponentActivity() {
                             s = probeScreen,
                             onBack = { route = AppRoute.SETTINGS }
                         )
+                    }
                     }
                 }
             }

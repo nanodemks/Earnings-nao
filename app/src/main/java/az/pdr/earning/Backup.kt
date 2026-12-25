@@ -2,6 +2,7 @@ package az.pdr.earning
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -41,6 +42,141 @@ object Backup {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, base64.decode(d.getString("iv"))))
         return String(cipher.doFinal(base64.decode(d.getString("data"))), Charsets.UTF_8)
+    }
+
+    fun encrypt(plainJson: String, password: String, iterations: Int = 210_000): String {
+        val random = SecureRandom()
+        val salt = ByteArray(16).also(random::nextBytes)
+        val iv = ByteArray(12).also(random::nextBytes)
+        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, 256)
+        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+        val encrypted = cipher.doFinal(plainJson.toByteArray(Charsets.UTF_8))
+        val enc = Base64.getEncoder()
+        return JSONObject().apply {
+            put("enc", 1)
+            put("alg", "AES-256-GCM")
+            put("kdf", "PBKDF2-SHA256")
+            put("iter", iterations)
+            put("salt", enc.encodeToString(salt))
+            put("iv", enc.encodeToString(iv))
+            put("data", enc.encodeToString(encrypted))
+        }.toString()
+    }
+
+    fun export(s: Snapshot): String {
+        val root = runCatching { JSONObject(s.header) }.getOrElse { JSONObject() }
+        root.put("app", "earnings")
+        root.put("version", 5)
+        root.put("currency", s.currency)
+        root.put("carry", s.carry / 100.0)
+
+        fun recordToJson(r: RecordRow, fallbackId: Long): JSONObject = JSONObject().apply {
+            val id = if (r.oldId != 0L) r.oldId else fallbackId
+            put("id", id)
+            put("type", if (r.type == "work") "work" else "adv")
+            put("date", r.date)
+            put("start", r.startTime)
+            put("end", r.endTime)
+            put("brk", r.brk)
+            put("mins", if (r.type == "work" && !r.remote) r.mins else 0.0)
+            put("rate", if (r.type == "work" && !r.remote) r.rate else 0)
+            put("remote", r.remote)
+            val amtCents = when {
+                r.type != "work" -> r.cents
+                r.remote -> r.cents
+                else -> Math.round(r.mins * r.rate * 100.0 / 60.0)
+            }
+            put("amount", amtCents / 100.0)
+            put("note", r.note)
+            if (r.deletedAt > 0L) put("delAt", r.deletedAt)
+        }
+
+        fun jobToJson(j: JobRow, fallbackId: Long): JSONObject = JSONObject().apply {
+            val id = if (j.oldId > 0L) j.oldId else fallbackId
+            put("id", id)
+            put("date", j.date)
+            put("t", j.t)
+            put("dev", j.dev)
+            put("pr", j.pr)
+            put("amt", j.cents / 100.0)
+            put("remote", j.remote)
+            put("rid", j.rid)
+            if (j.wage >= 0L) put("rw", j.wage / 100.0)
+            if (j.ab != 0L) put("ab", j.ab)
+            if (j.deletedAt > 0L) put("delAt", j.deletedAt)
+        }
+
+        val itemsArr = JSONArray()
+        s.records.filter { it.batch == 0L && it.deletedAt == 0L }
+            .forEachIndexed { idx, r -> itemsArr.put(recordToJson(r, r.n.takeIf { it > 0L } ?: (idx + 1L))) }
+        root.put("items", itemsArr)
+
+        val jobsArr = JSONArray()
+        s.jobs.filter { it.batch == 0L && it.deletedAt == 0L }
+            .forEachIndexed { idx, j -> jobsArr.put(jobToJson(j, j.n.takeIf { it > 0L } ?: (idx + 1L))) }
+        root.put("jobs", jobsArr)
+
+        val paysByBatch = s.pays.groupBy { it.batch }
+        val recsByBatch = s.records.filter { it.batch != 0L && it.deletedAt == 0L }.groupBy { it.batch }
+        val jobsByBatch = s.jobs.filter { it.batch != 0L && it.deletedAt == 0L }.groupBy { it.batch }
+        val archiveArr = JSONArray()
+        Batches.sortPayments(s.payments).forEach { p ->
+            val aObj = JSONObject().apply {
+                put("id", p.id)
+                put("paidAt", p.paidAt)
+                put("due", p.due / 100.0)
+                put("received", p.received / 100.0)
+                put("carryIn", p.carryIn / 100.0)
+                put("remain", p.remain / 100.0)
+                put("adj", p.adj / 100.0)
+                val bItems = JSONArray()
+                recsByBatch[p.id].orEmpty().forEachIndexed { idx, r ->
+                    bItems.put(recordToJson(r, r.n.takeIf { it > 0L } ?: (idx + 1L)))
+                }
+                put("items", bItems)
+                val bJobs = JSONArray()
+                jobsByBatch[p.id].orEmpty().forEachIndexed { idx, j ->
+                    bJobs.put(jobToJson(j, j.n.takeIf { it > 0L } ?: (idx + 1L)))
+                }
+                put("jobs", bJobs)
+                val bPays = JSONArray()
+                val subPays = Batches.sortSubPays(paysByBatch[p.id].orEmpty())
+                if (subPays.isEmpty()) {
+                    bPays.put(JSONObject().apply {
+                        put("id", 1L)
+                        put("d", p.paidAt)
+                        put("a", p.received / 100.0)
+                        put("n", "")
+                    })
+                } else {
+                    subPays.forEach { sp ->
+                        bPays.put(JSONObject().apply {
+                            put("id", sp.oldId.takeIf { it > 0L } ?: sp.n)
+                            put("d", sp.date)
+                            put("a", sp.cents / 100.0)
+                            put("n", sp.note)
+                        })
+                    }
+                }
+                put("pays", bPays)
+            }
+            archiveArr.put(aObj)
+        }
+        root.put("archive", archiveArr)
+
+        val trashArr = JSONArray()
+        s.records.filter { it.deletedAt > 0L }
+            .forEachIndexed { idx, r -> trashArr.put(recordToJson(r, r.n.takeIf { it > 0L } ?: (idx + 100_000L))) }
+        root.put("trash", trashArr)
+
+        val jobsTrashArr = JSONArray()
+        s.jobs.filter { it.deletedAt > 0L }
+            .forEachIndexed { idx, j -> jobsTrashArr.put(jobToJson(j, j.n.takeIf { it > 0L } ?: (idx + 100_000L))) }
+        root.put("jobsTrash", jobsTrashArr)
+
+        return root.toString()
     }
 
     fun read(text: String) = summarize(parse(text))

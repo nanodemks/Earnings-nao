@@ -34,6 +34,8 @@ fun SettingsScreen(
     onDataChanged: () -> Unit,
     onTags: () -> Unit,
     onTrash: () -> Unit,
+    onBackup: () -> Unit,
+    onSecurity: () -> Unit,
     onImport: () -> Unit,
     onDiagnostics: () -> Unit,
     onBack: () -> Unit
@@ -245,6 +247,24 @@ fun SettingsScreen(
         }
 
         SettingsCard("البيانات والأدوات") {
+            SettingsRow(
+                icon = IconPaths.Save,
+                title = "النسخ الاحتياطي",
+                subtitle = if (appPrefs.isManualBackupOverdue()) "مرّ أكثر من 7 أيام على آخر نسخة يدوية" else "نسخ تلقائي ويومي ويدوي عادي أو مشفر",
+                badge = if (appPrefs.isManualBackupOverdue()) "!" else null,
+                tag = "open_backup_button",
+                onClick = onBackup
+            )
+            HorizontalDivider(color = p.line)
+            SettingsRow(
+                icon = IconPaths.Shield,
+                title = "الأمان والخصوصية",
+                subtitle = "رمز PIN وبصمة الجهاز وإخفاء شاشة التطبيقات الأخيرة",
+                badge = null,
+                tag = "open_security_button",
+                onClick = onSecurity
+            )
+            HorizontalDivider(color = p.line)
             SettingsRow(
                 icon = IconPaths.Edit,
                 title = "الأجهزة والمشاكل",

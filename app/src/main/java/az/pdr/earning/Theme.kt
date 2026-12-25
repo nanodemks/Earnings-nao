@@ -194,6 +194,13 @@ object IconPaths {
     const val Share = "M18 5a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM6 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM18 13a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM8.6 10.6l6.8-3.2M8.6 13.4l6.8 3.2"
     const val Copy = "M9 9h10v10H9zM5 15H4V4h11v1"
     const val FileDoc = "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"
+    const val Eye = "M2 12s4-7 10-7s10 7 10 7s-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6z"
+    const val EyeOff = "M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M6.5 6.5C4.2 8 2 12 2 12s4 7 10 7c2 0 3.8-.7 5.3-1.8M9.9 5.2A9.8 9.8 0 0 1 12 5c6 0 10 7 10 7a16.7 16.7 0 0 1-2.8 3.7"
+    const val Lock = "M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4M12 15v2"
+    const val Shield = "M12 3l8 3v6c0 5-3.5 8.5-8 10c-4.5-1.5-8-5-8-10V6zM9 12l2 2 4-4"
+    const val Fingerprint = "M12 11v4M9 11a3 3 0 0 1 6 0v2M6 12a6 6 0 0 1 12 0v3M4 9a8 8 0 0 1 16 0M12 18c0 1.5-.5 2.5-1 3"
+    const val Backspace = "M21 6H9l-6 6 6 6h12zM12 9l6 6M18 9l-6 6"
+    const val Save = "M5 3h11l3 3v15H5zM8 3v6h8V3M8 21v-6h8v6"
 }
 
 @Composable

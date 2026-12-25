@@ -296,6 +296,8 @@ fun Home(
                     Due(
                         s = summary,
                         canPay = allCurrentRecords.isNotEmpty() || kotlin.math.abs(summary.due) > 0L,
+                        hidden = appPrefs.hideDueAmount,
+                        onToggleHidden = { appPrefs.toggleHideDueAmount() },
                         onPay = { paying = true }
                     )
                 }
@@ -498,13 +500,31 @@ private fun EmptyStateCard(
 }
 
 @Composable
-private fun Due(s: Summary, canPay: Boolean, onPay: () -> Unit) {
+private fun Due(
+    s: Summary,
+    canPay: Boolean,
+    hidden: Boolean,
+    onToggleHidden: () -> Unit,
+    onPay: () -> Unit
+) {
     val p = LocalPalette.current
     Panel {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(p.green, CircleShape))
                 Text("المستحق الآن", Modifier.weight(1f).padding(start = 8.dp), style = AppType.Label, color = p.sub)
+                IconButton(
+                    onClick = onToggleHidden,
+                    modifier = Modifier
+                        .semantics { contentDescription = if (hidden) "إظهار المبلغ المستحق" else "إخفاء المبلغ المستحق" }
+                        .testTag("toggle_hide_due_button")
+                ) {
+                    Glyph(
+                        if (hidden) IconPaths.Eye else IconPaths.EyeOff,
+                        size = 19.dp,
+                        color = p.sub
+                    )
+                }
                 Tap(
                     onClick = onPay,
                     color = p.card,
@@ -523,13 +543,13 @@ private fun Due(s: Summary, canPay: Boolean, onPay: () -> Unit) {
                 }
             }
             Text(
-                Money.format(s.due, s.currency),
+                if (hidden) ltr("•••••• ${s.currency}") else Money.format(s.due, s.currency),
                 style = AppType.Display,
                 color = p.ink
             )
             if (s.carry != 0L) {
                 Text(
-                    "منها مرحّل ${Money.format(s.carry, s.currency)}",
+                    if (hidden) "منها مرحّل ••••" else "منها مرحّل ${Money.format(s.carry, s.currency)}",
                     style = AppType.Label.tabular(),
                     color = p.sub
                 )
