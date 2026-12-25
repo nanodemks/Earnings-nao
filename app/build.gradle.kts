@@ -62,3 +62,17 @@ dependencies {
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
+
+val roomSchemaDir = layout.projectDirectory.dir("schemas").asFile
+tasks.matching { it.name.startsWith("ksp") && it.name.endsWith("Kotlin") }.configureEach {
+    doFirst {
+        if (roomSchemaDir.exists()) {
+            roomSchemaDir.walkTopDown()
+                .filter { it.isFile && it.extension == "json" && it.length() == 0L }
+                .forEach { it.delete() }
+        }
+    }
+}
+tasks.matching { it.name == "kspReleaseKotlin" }.configureEach {
+    mustRunAfter("kspDebugKotlin")
+}
