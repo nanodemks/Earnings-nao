@@ -20,7 +20,18 @@ android {
         versionName = "0.$build"
         ndk { abiFilters += "arm64-v8a" }
     }
+    signingConfigs {
+        create("debugConfig") {
+            storeFile = file("${rootDir}/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debugConfig")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -46,4 +57,8 @@ dependencies {
     ksp("androidx.room3:room3-compiler:3.0.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }

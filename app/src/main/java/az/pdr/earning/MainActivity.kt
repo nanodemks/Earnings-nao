@@ -1,38 +1,44 @@
 package az.pdr.earning
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 
-data class Screen(
+private enum class AppRoute { HOME, SETTINGS, TRASH, IMPORT, DIAGNOSTICS }
+
+data class ProbeScreen(
     val print: Print? = null,
     val name: String = "…",
     val atWork: Boolean = false,
@@ -42,16 +48,14 @@ data class Screen(
 )
 
 class MainActivity : ComponentActivity() {
-    private var screen by mutableStateOf(Screen())
-    private var importing by mutableStateOf(false)
-    private var diagnostics by mutableStateOf(false)
+    private var probeScreen by mutableStateOf(ProbeScreen())
 
-    private fun refresh() {
+    private fun refreshProbe() {
         thread {
             Probe.check(this, "فتح")
             val p = Probe.read(this)
             val name = if (p == null) NO_NAME else Probe.ssid()
-            val next = Screen(
+            val next = ProbeScreen(
                 print = p,
                 name = name,
                 atWork = Probe.isWork(this, name, p),
@@ -59,84 +63,268 @@ class MainActivity : ComponentActivity() {
                 exempt = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 log = Probe.log(this)
             )
-            runOnUiThread { screen = next }
+            runOnUiThread { probeScreen = next }
         }
     }
 
     override fun onResume() {
         super.onResume()
         WatchService.start(this, "فتح")
-        refresh()
+        refreshProbe()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         setContent {
-            AppTheme {
-                if (!diagnostics && !importing) Home { diagnostics = true }
-                else {
-                    BackHandler(!importing) { diagnostics = false }
-                    Scaffold { insets ->
-                        if (importing) ImportScreen(Modifier.padding(insets)) { importing = false }
-                        else Diagnostics(Modifier.padding(insets))
+            val context = LocalContext.current
+            val appPrefs = remember { AppPrefs(context) }
+            val shifts = remember { ShiftState(context) }
+            var route by remember { mutableStateOf(AppRoute.HOME) }
+            var data by remember { mutableStateOf<Snapshot?>(null) }
+            var loadMessage by remember { mutableStateOf("جارٍ القراءة…") }
+            var version by remember { mutableIntStateOf(0) }
+
+            LaunchedEffect(version) {
+                withContext(Dispatchers.IO) { runCatching { Store.load(context) } }
+                    .onSuccess {
+                        data = it
+                        loadMessage = if (it == null) "لا توجد بيانات. يمكنك استيراد نسختك أو إضافة أول سجل." else ""
+                    }
+                    .onFailure {
+                        loadMessage = "تعذرت قراءة البيانات: ${it.message}"
+                    }
+            }
+
+            AppTheme(themeMode = appPrefs.themeMode) {
+                when (route) {
+                    AppRoute.HOME -> Home(
+                        data = data,
+                        loadMessage = loadMessage,
+                        appPrefs = appPrefs,
+                        shifts = shifts,
+                        onDataChanged = { version++ },
+                        onSettings = { route = AppRoute.SETTINGS },
+                        onImport = { route = AppRoute.IMPORT }
+                    )
+
+                    AppRoute.SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                        SettingsScreen(
+                            modifier = Modifier.padding(insets),
+                            appPrefs = appPrefs,
+                            data = data,
+                            onDataChanged = { version++ },
+                            onTrash = { route = AppRoute.TRASH },
+                            onImport = { route = AppRoute.IMPORT },
+                            onDiagnostics = { route = AppRoute.DIAGNOSTICS },
+                            onBack = { route = AppRoute.HOME }
+                        )
+                    }
+
+                    AppRoute.TRASH -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                        TrashScreen(
+                            modifier = Modifier.padding(insets),
+                            data = data,
+                            shifts = shifts,
+                            onDataChanged = { version++ },
+                            onBack = { route = AppRoute.SETTINGS }
+                        )
+                    }
+
+                    AppRoute.IMPORT -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                        ImportScreen(
+                            modifier = Modifier.padding(insets),
+                            onDataChanged = { version++ },
+                            onBack = { route = if (data == null) AppRoute.HOME else AppRoute.SETTINGS }
+                        )
+                    }
+
+                    AppRoute.DIAGNOSTICS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                        DiagnosticsScreen(
+                            modifier = Modifier.padding(insets),
+                            s = probeScreen,
+                            onBack = { route = AppRoute.SETTINGS }
+                        )
                     }
                 }
             }
         }
     }
 
-    @androidx.compose.runtime.Composable
-    private fun Diagnostics(modifier: Modifier) {
-        val s = screen
-        val wide = Modifier.fillMaxWidth()
-        val ltr = MaterialTheme.typography.bodySmall.copy(textDirection = TextDirection.Ltr)
+    @Composable
+    private fun DiagnosticsScreen(modifier: Modifier, s: ProbeScreen, onBack: () -> Unit) {
+        val p = LocalPalette.current
+        var notifGranted by remember {
+            mutableStateOf(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        }
+        val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notifGranted = granted
+            if (granted) WatchService.start(this@MainActivity, "فتح")
+        }
+
+        BackHandler(onBack = onBack)
+
         Column(
-            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier
+                .fillMaxSize()
+                .background(p.bg)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("تشخيص الواي فاي · ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleLarge)
-            Button(onClick = { importing = true }, modifier = wide) { Text("استيراد") }
-            Text(
-                when {
-                    s.print == null -> "لا يوجد واي فاي"
-                    s.atWork -> "أنت على شبكة العمل"
-                    else -> "هذه ليست شبكة عمل محفوظة"
-                },
-                style = MaterialTheme.typography.titleMedium
-            )
-            Text("الاسم (root): ${s.name}")
-            s.print?.let { Text(it.save(), style = ltr, modifier = wide) }
-            Button(
-                onClick = { s.print?.let { Probe.addWork(this@MainActivity, s.name, it); WatchService.start(this@MainActivity, "فتح"); refresh() } },
-                enabled = s.print != null && !s.atWork,
-                modifier = wide
-            ) { Text("هذه شبكة العمل") }
-            Text("شبكات العمل المحفوظة: ${s.works}")
-            OutlinedButton(
-                onClick = { Probe.forgetWorks(this@MainActivity); WatchService.start(this@MainActivity, "فتح"); refresh() },
-                enabled = s.works > 0,
-                modifier = wide
-            ) { Text("نسيان شبكات العمل") }
-            Text(if (s.exempt) "البطارية: التطبيق مستثنى" else "البطارية: التطبيق غير مستثنى")
-            if (!s.exempt) OutlinedButton(
-                onClick = {
-                    startActivity(
-                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .semantics { contentDescription = "رجوع" }
+                        .testTag("diagnostics_back_button")
+                ) {
+                    Glyph(IconPaths.Back, color = p.ink)
+                }
+                Text("تشخيص الواي فاي · ${ltr(BuildConfig.VERSION_NAME)}", style = AppType.Title, color = p.ink)
+            }
+
+            if (!notifGranted) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = p.warn,
+                    contentColor = p.warnInk
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Glyph(IconPaths.Bell, size = 18.dp, color = p.warnInk)
+                            Text("إذن الإشعارات غير مفعّل", style = AppType.Section, color = p.warnInk)
+                        }
+                        Text(
+                            "نحتاج إذن الإشعارات فقط لإظهار حالة الاتصال بشبكة العمل بصمت في شريط الإشعارات.",
+                            style = AppType.Body,
+                            color = p.warnInk
+                        )
+                        Tap(
+                            onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                            color = p.card,
+                            ink = p.ink,
+                            modifier = Modifier.fillMaxWidth().testTag("grant_notifications_button")
+                        ) {
+                            Text("تفعيل الإشعارات", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        when {
+                            s.print == null -> "لا يوجد واي فاي متصل"
+                            s.atWork -> "أنت على شبكة العمل"
+                            else -> "هذه ليست شبكة عمل محفوظة"
+                        },
+                        style = AppType.Section,
+                        color = if (s.atWork) p.money else p.ink
                     )
-                },
-                modifier = wide
-            ) { Text("استثناء من توفير البطارية") }
-            OutlinedButton(
-                onClick = {
-                    getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("log", s.log))
-                },
-                enabled = s.log.isNotEmpty(),
-                modifier = wide
-            ) { Text("نسخ السجل") }
-            Text(s.log.ifEmpty { "السجل فارغ. يُكتب فيه كل تغير في الشبكة." }, style = ltr, modifier = wide)
+                    Text("الاسم (root): ${s.name}", style = AppType.Body, color = p.sub)
+                    s.print?.let {
+                        Text(it.save(), style = AppType.Label.copy(textDirection = TextDirection.Ltr), color = p.sub)
+                    }
+                    Tap(
+                        onClick = {
+                            s.print?.let {
+                                Probe.addWork(this@MainActivity, s.name, it)
+                                WatchService.start(this@MainActivity, "فتح")
+                                refreshProbe()
+                            }
+                        },
+                        color = p.green,
+                        ink = p.onGreen,
+                        enabled = s.print != null && !s.atWork,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("هذه شبكة العمل", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                    }
+                    Text("شبكات العمل المحفوظة: ${s.works}", style = AppType.Label.tabular(), color = p.sub)
+                    Tap(
+                        onClick = {
+                            Probe.forgetWorks(this@MainActivity)
+                            WatchService.start(this@MainActivity, "فتح")
+                            refreshProbe()
+                        },
+                        color = p.card,
+                        ink = p.red,
+                        enabled = s.works > 0,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("نسيان شبكات العمل", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (s.exempt) "البطارية: التطبيق مستثنى" else "البطارية: التطبيق غير مستثنى",
+                        style = AppType.Body.copy(fontWeight = FontWeight.Bold),
+                        color = p.ink
+                    )
+                    if (!s.exempt) {
+                        Tap(
+                            onClick = {
+                                startActivity(
+                                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                                )
+                            },
+                            color = p.chip,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("استثناء من توفير البطارية", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Tap(
+                        onClick = {
+                            getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText("log", s.log))
+                        },
+                        color = p.chip,
+                        enabled = s.log.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("نسخ السجل", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                    }
+                    Text(
+                        s.log.ifEmpty { "السجل فارغ. يُكتب فيه كل تغير في الشبكة." },
+                        style = AppType.Label.copy(textDirection = TextDirection.Ltr),
+                        color = p.sub,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
         }
     }
 }

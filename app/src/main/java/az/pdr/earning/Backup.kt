@@ -47,7 +47,8 @@ object Backup {
 
     fun headerValues(header: String): Pair<String, Long> {
         val d = JSONObject(header)
-        return d.optString("currency", "DH") to cents(d.optDouble("carry", 0.0))
+        val currency = d.optString("currency", "DH").ifBlank { "DH" }
+        return currency to Money.cents(d.optDouble("carry", 0.0))
     }
 
     fun parse(text: String): Snapshot {
@@ -72,10 +73,10 @@ object Backup {
                 if (work && !remote) mins else 0.0,
                 if (work && !remote) rate.toInt() else 0,
                 when {
-                    !work -> cents(amount)
+                    !work -> Money.cents(amount)
                     !remote -> 0L
-                    amount > 0 -> cents(amount)
-                    else -> cents(mins * rate / 60)
+                    amount > 0 -> Money.cents(amount)
+                    else -> Money.cents(mins * rate / 60)
                 },
                 remote, i.optString("note"), deletedAt
             )
@@ -91,9 +92,9 @@ object Backup {
                 .forEach {
                     jobs += JobRow(
                         batch, it.optLong("id"), it.optString("date"), it.optLong("t"),
-                        it.optString("dev"), it.optString("pr"), cents(it.optDouble("amt", 0.0)),
+                        it.optString("dev"), it.optString("pr"), Money.cents(it.optDouble("amt", 0.0)),
                         it.optBoolean("remote"), it.optLong("rid"),
-                        if (it.has("rw")) cents(it.optDouble("rw", 0.0)) else -1L,
+                        if (it.has("rw")) Money.cents(it.optDouble("rw", 0.0)) else -1L,
                         if (deleted) it.optLong("delAt").coerceAtLeast(1) else 0L, it.optLong("ab")
                     )
                 }
@@ -103,17 +104,17 @@ object Backup {
         addJobs(d.optJSONArray("jobs"), 0, false)
         d.optJSONArray("archive").objects().forEachIndexed { index, a ->
             val id = a.optLong("id").takeIf { it > 0 } ?: (index + 1L)
-            val received = cents(a.optDouble("received", 0.0))
+            val received = Money.cents(a.optDouble("received", 0.0))
             payments += PaymentRow(
-                id, a.optString("paidAt"), cents(a.optDouble("due", 0.0)), received,
-                cents(a.optDouble("carryIn", 0.0)), cents(a.optDouble("remain", 0.0)), cents(a.optDouble("adj", 0.0))
+                id, a.optString("paidAt"), Money.cents(a.optDouble("due", 0.0)), received,
+                Money.cents(a.optDouble("carryIn", 0.0)), Money.cents(a.optDouble("remain", 0.0)), Money.cents(a.optDouble("adj", 0.0))
             )
             val list = a.optJSONArray("pays")
             if (list == null) {
                 pays += PayRow(id, 1, a.optString("paidAt"), received, a.optString("note"))
             } else {
                 list.objects().forEach {
-                    pays += PayRow(id, it.optLong("id"), it.optString("d"), cents(it.optDouble("a", 0.0)), it.optString("n"))
+                    pays += PayRow(id, it.optLong("id"), it.optString("d"), Money.cents(it.optDouble("a", 0.0)), it.optString("n"))
                 }
             }
             a.optJSONArray("items").objects().forEach { addRecord(it, id, 0) }
@@ -131,13 +132,14 @@ object Backup {
     }
 
     fun summarize(s: Snapshot): Summary {
-        val current = period(s.records.filter { it.batch == 0L && it.deletedAt == 0L })
+        val currentRecords = s.records.filter { it.batch == 0L && it.deletedAt == 0L }
+        val current = period(currentRecords)
         val liveJobs = s.jobs.filter { it.deletedAt == 0L }
         return Summary(
             currency = s.currency,
             current = current,
             carry = s.carry,
-            due = s.carry + current.work - current.advances,
+            due = Money.dueCents(s.carry, currentRecords),
             items = liveJobs.count { it.batch == 0L },
             archivedItems = liveJobs.count { it.batch != 0L },
             archivedRecords = s.records.count { it.batch != 0L },
@@ -149,20 +151,17 @@ object Backup {
 
     private fun period(records: List<RecordRow>): Period {
         val work = records.filter { it.type == "work" }
-        val hourly = work.filter { !it.remote }
         return Period(
             records.size,
             work.map { it.date }.toSet().size,
-            hourly.sumOf { it.mins },
-            cents(hourly.sumOf { it.mins * it.rate } / 60) + work.filter { it.remote }.sumOf { it.cents },
-            records.filter { it.type != "work" }.sumOf { it.cents }
+            Money.totalMinutes(records),
+            Money.workTotalCents(records),
+            Money.advancesCents(records)
         )
     }
 
     private fun isRemote(i: JSONObject) =
         if (i.has("remote")) i.optBoolean("remote") else remoteNote.matches(i.optString("note"))
-
-    private fun cents(value: Double) = Math.round(value * 100)
 
     private fun JSONArray?.objects(): List<JSONObject> =
         if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }

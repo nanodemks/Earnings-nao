@@ -1,46 +1,240 @@
 package az.pdr.earning
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+enum class ThemeMode(val key: String, val label: String) {
+    SYSTEM("system", "حسب النظام"),
+    LIGHT("light", "فاتح"),
+    DARK("dark", "داكن");
+
+    companion object {
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: SYSTEM
+    }
+}
 
 data class Palette(
-    val bg: Color, val card: Color, val ink: Color, val sub: Color, val line: Color, val edge: Color,
-    val chip: Color, val band: Color, val tint: Color, val red: Color, val money: Color,
-    val warn: Color, val warnInk: Color,
-    val green: Color = Color(0xFF00B862), val onGreen: Color = Color(0xFF06130B), val amber: Color = Color(0xFFF2B71F)
+    val bg: Color,
+    val card: Color,
+    val ink: Color,
+    val sub: Color,
+    val line: Color,
+    val edge: Color,
+    val chip: Color,
+    val band: Color,
+    val tint: Color,
+    val red: Color,
+    val money: Color,
+    val warn: Color,
+    val warnInk: Color,
+    val green: Color,
+    val onGreen: Color,
+    val amber: Color,
+    val disabledBg: Color,
+    val disabledInk: Color
 )
 
 private val Light = Palette(
-    Color(0xFFF4F2EB), Color.White, Color(0xFF151515), Color(0xFF55534D), Color(0xFFE4E3DE), Color(0xFFCBCAC5),
-    Color(0xFFE4E2DA), Color(0xFFF4F2EC), Color(0xFFF8F7F3), Color(0xFFC9371F), Color(0xFF00703C),
-    Color(0xFFFCF0D0), Color(0xFF7A5300)
+    bg = Color(0xFFF4F2EB),
+    card = Color(0xFFFFFFFF),
+    ink = Color(0xFF151515),
+    sub = Color(0xFF52504A),
+    line = Color(0xFFE3E1DA),
+    edge = Color(0xFFC8C6BE),
+    chip = Color(0xFFE4E2DA),
+    band = Color(0xFFEEECE4),
+    tint = Color(0xFFF7F5EE),
+    red = Color(0xFFB82E18),
+    money = Color(0xFF006B38),
+    warn = Color(0xFFFCF0D0),
+    warnInk = Color(0xFF6B4600),
+    green = Color(0xFF00B862),
+    onGreen = Color(0xFF07190F),
+    amber = Color(0xFFD99800),
+    disabledBg = Color(0xFFE9E7E0),
+    disabledInk = Color(0xFF5F5D56)
 )
 
 private val Dark = Palette(
-    Color(0xFF131311), Color(0xFF1D1D1A), Color(0xFFF3F0E9), Color(0xFFAEABA2), Color(0xFF33322D), Color(0xFF4C4B45),
-    Color(0xFF2B2A26), Color(0xFF121210), Color(0xFF232320), Color(0xFFF47C62), Color(0xFF35D68A),
-    Color(0xFF3B3118), Color(0xFFF2C54A)
+    bg = Color(0xFF121210),
+    card = Color(0xFF1C1C19),
+    ink = Color(0xFFF3F0E9),
+    sub = Color(0xFFB6B2A8),
+    line = Color(0xFF31302B),
+    edge = Color(0xFF504E47),
+    chip = Color(0xFF2C2B27),
+    band = Color(0xFF171714),
+    tint = Color(0xFF22221E),
+    red = Color(0xFFFF8C73),
+    money = Color(0xFF4CE095),
+    warn = Color(0xFF3A2F15),
+    warnInk = Color(0xFFF7CF5B),
+    green = Color(0xFF22C978),
+    onGreen = Color(0xFF061A0F),
+    amber = Color(0xFFF2BF38),
+    disabledBg = Color(0xFF252420),
+    disabledInk = Color(0xFF8F8B82)
 )
 
 val LocalPalette = staticCompositionLocalOf { Light }
 
+val AppFont = FontFamily(
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal)
+)
+
+fun TextStyle.tabular(): TextStyle = copy(
+    fontFamily = AppFont,
+    fontFeatureSettings = "tnum"
+)
+
+object AppType {
+    val Display = TextStyle(
+        fontFamily = AppFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 38.sp,
+        lineHeight = 46.sp,
+        fontFeatureSettings = "tnum"
+    )
+    val Title = TextStyle(
+        fontFamily = AppFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 32.sp
+    )
+    val Section = TextStyle(
+        fontFamily = AppFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp
+    )
+    val Body = TextStyle(
+        fontFamily = AppFont,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    )
+    val Label = TextStyle(
+        fontFamily = AppFont,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    )
+    val Numeral = TextStyle(
+        fontFamily = AppFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        fontFeatureSettings = "tnum"
+    )
+}
+
+private val AppTypography = Typography(
+    displayLarge = AppType.Display,
+    titleLarge = AppType.Title,
+    titleMedium = AppType.Section,
+    bodyLarge = AppType.Body.copy(fontSize = 15.sp, lineHeight = 22.sp),
+    bodyMedium = AppType.Body,
+    bodySmall = AppType.Label,
+    labelLarge = AppType.Body.copy(fontWeight = FontWeight.Bold),
+    labelMedium = AppType.Label,
+    labelSmall = AppType.Label.copy(fontSize = 11.sp, lineHeight = 14.sp)
+)
+
+object IconPaths {
+    const val Settings = "M4 8h9M17 8h3M4 16h3M11 16h9M15 6v4M9 14v4"
+    const val Check = "M5 12.5l4.5 4.5L19 7.5"
+    const val Search = "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM20 20l-4.2-4.2"
+    const val Close = "M6 6l12 12M18 6L6 18"
+    const val Edit = "M4 20h4l10.5-10.5a2 2 0 0 0-3-3L5 17v3zM14 6l4 4"
+    const val Trash = "M4 7h16M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M7 7l1 12a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1l1-12"
+    const val Restore = "M4 10a8 8 0 1 1 2.3 5.7M4 4v6h6"
+    const val Back = "M9 6l6 6-6 6"
+    const val PrevDay = "M9 6l6 6-6 6"
+    const val NextDay = "M15 6l-6 6 6 6"
+    const val Today = "M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"
+    const val Calendar = "M4 6h16v15H4zM4 10h16M8 3v4M16 3v4"
+    const val Chart = "M5 20v-7M12 20V5M19 20v-10M3 20h18"
+    const val Archive = "M3 4h18v4H3zM5 8v12h14V8M10 12h4"
+    const val More = "M6 12h.01M12 12h.01M18 12h.01"
+    const val Plus = "M12 5v14M5 12h14"
+    const val Warning = "M12 4l9 16H3L12 4zM12 10v4M12 17h.01"
+    const val Upload = "M12 16V4M7 9l5-5 5 5M4 20h16"
+    const val Wifi = "M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01"
+    const val Bell = "M6 16v-5a6 6 0 1 1 12 0v5l2 2H4l2-2zM10 20a2 2 0 0 0 4 0"
+    const val EmptyBox = "M3 8l9-4 9 4-9 4-9-4zM3 8v8l9 4 9-4V8M12 12v8"
+    const val ChevronStart = "M15 6l-6 6 6 6"
+}
+
 @Composable
-fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun AppTheme(themeMode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
+    val dark = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
     val p = if (dark) Dark else Light
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
-        primary = p.ink, onPrimary = p.bg, background = p.bg, onBackground = p.ink,
-        surface = p.bg, onSurface = p.ink, onSurfaceVariant = p.sub, outline = p.edge, error = p.red
+        primary = p.ink,
+        onPrimary = p.bg,
+        secondary = p.green,
+        onSecondary = p.onGreen,
+        background = p.bg,
+        onBackground = p.ink,
+        surface = p.card,
+        onSurface = p.ink,
+        surfaceVariant = p.chip,
+        onSurfaceVariant = p.sub,
+        outline = p.edge,
+        outlineVariant = p.line,
+        error = p.red
     )
-    CompositionLocalProvider(LocalPalette provides p, LocalLayoutDirection provides LayoutDirection.Rtl) {
-        MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(
+        LocalPalette provides p,
+        LocalLayoutDirection provides LayoutDirection.Rtl
+    ) {
+        MaterialTheme(colorScheme = scheme, typography = AppTypography, content = content)
+    }
+}
+
+@Composable
+internal fun Glyph(
+    data: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
+    color: Color = LocalContentColor.current,
+    strokeWidth: Float = 2f
+) {
+    val path = remember(data) { PathParser().parsePathString(data).toPath() }
+    Canvas(modifier.size(size)) {
+        scale(this.size.width / 24f, Offset.Zero) {
+            drawPath(path, color, style = Stroke(strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
     }
 }

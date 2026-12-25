@@ -3,74 +3,89 @@ package az.pdr.earning
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.DecimalFormat
-import java.text.DecimalFormatSymbols
-import java.util.Locale
 
 @Composable
-fun ImportScreen(modifier: Modifier, onBack: () -> Unit) {
+fun ImportScreen(
+    modifier: Modifier = Modifier,
+    onDataChanged: () -> Unit,
+    onBack: () -> Unit
+) {
+    val p = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var file by remember { mutableStateOf<Pair<String, Snapshot>?>(null) }
     var saved by remember { mutableStateOf<Summary?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var messageIsError by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf<String?>(null) }
     var password by remember { mutableStateOf("") }
+    var passwordError by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { runCatching { Store.load(context)?.let(Backup::summarize) } }
             .onSuccess { saved = it }
-            .onFailure { message = "تعذرت قراءة المحفوظ: ${it.message}" }
+            .onFailure {
+                message = "تعذرت قراءة البيانات المحفوظة: ${it.message}"
+                messageIsError = true
+            }
     }
 
     fun load(text: String, key: String?) {
         scope.launch {
+            busy = true
             message = "جارٍ القراءة…"
+            messageIsError = false
             val result = withContext(Dispatchers.Default) {
                 runCatching { Backup.parse(if (key == null) text else Backup.decrypt(text, key)) }
             }
-            file = result.getOrNull()?.let { text to it }
-            message = when {
-                result.isSuccess -> ""
-                key != null -> "تعذر فتح الملف. تأكد من كلمة السر وأعد اختياره."
-                else -> "هذا ليس ملف نسخة من تطبيق العمل. اختر ملف earnings-backup."
+            busy = false
+            if (result.isSuccess) {
+                file = text to result.getOrThrow()
+                locked = null
+                password = ""
+                passwordError = ""
+                message = ""
+                messageIsError = false
+            } else {
+                file = null
+                if (key != null) {
+                    passwordError = "كلمة السر غير صحيحة. حاول مرة أخرى."
+                    message = ""
+                } else {
+                    message = "هذا ليس ملف نسخة من تطبيق العمل. اختر ملف earnings-backup."
+                    messageIsError = true
+                }
             }
         }
     }
 
     fun save(text: String, snapshot: Snapshot) {
         scope.launch {
+            busy = true
             message = "جارٍ الحفظ…"
+            messageIsError = false
             withContext(Dispatchers.IO) {
                 runCatching {
                     Store.save(context, snapshot, text)
@@ -79,9 +94,16 @@ fun ImportScreen(modifier: Modifier, onBack: () -> Unit) {
             }.onSuccess {
                 saved = it
                 file = null
-                message = if (it == Backup.summarize(snapshot)) "✓ حُفظ، والمحفوظ يطابق الملف."
-                else "تنبيه: المحفوظ لا يطابق الملف."
-            }.onFailure { message = "تعذر الحفظ: ${it.message}" }
+                onDataChanged()
+                val matches = it == Backup.summarize(snapshot)
+                message = if (matches) "حُفظت البيانات، والمحفوظ يطابق الملف."
+                else "تنبيه: المحفوظ لا يطابق الملف. راجع الأرقام."
+                messageIsError = !matches
+            }.onFailure {
+                message = "تعذر الحفظ: ${it.message}"
+                messageIsError = true
+            }
+            busy = false
         }
     }
 
@@ -89,94 +111,226 @@ fun ImportScreen(modifier: Modifier, onBack: () -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         file = null
         message = ""
+        passwordError = ""
         runCatching {
             val text = context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
             if (Backup.isEncrypted(text)) locked = text else load(text, null)
-        }.onFailure { message = "تعذرت قراءة الملف. اختر ملف earnings-backup." }
+        }.onFailure {
+            message = "تعذرت قراءة الملف. اختر ملف earnings-backup."
+            messageIsError = true
+        }
     }
 
     BackHandler(onBack = onBack)
 
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier
+            .fillMaxSize()
+            .background(p.bg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("مطابقة الاستيراد", style = MaterialTheme.typography.titleLarge)
-        Text("اختر ملفًا وطابق أرقامه، ثم احفظه.")
-        Button(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text("اختيار ملف النسخة")
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .semantics { contentDescription = "رجوع" }
+                    .testTag("import_back_button")
+            ) {
+                Glyph(IconPaths.Back, color = p.ink)
+            }
+            Text("مطابقة الاستيراد", style = AppType.Title, color = p.ink)
         }
-        if (message.isNotEmpty()) Text(message)
+
+        Text(
+            "اختر ملف النسخة وطابق أرقامه قبل الحفظ. لن يُستبدل المحفوظ إلا بعد التأكيد.",
+            style = AppType.Body,
+            color = p.sub
+        )
+
+        Tap(
+            onClick = { picker.launch(arrayOf("*/*")) },
+            color = p.card,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().testTag("pick_backup_button")
+        ) {
+            Glyph(IconPaths.Upload, size = 18.dp, color = p.ink)
+            Text("اختيار ملف النسخة", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+        }
+
+        if (message.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (messageIsError) p.warn else p.card,
+                contentColor = if (messageIsError) p.warnInk else p.money,
+                border = BorderStroke(1.dp, if (messageIsError) p.warnInk.copy(alpha = 0.25f) else p.line)
+            ) {
+                Text(message, Modifier.fillMaxWidth().padding(12.dp), style = AppType.Body.copy(fontWeight = FontWeight.Medium))
+            }
+        }
+
         val chosen = file
         if (chosen != null) {
             val (text, snapshot) = chosen
-            Text("من الملف (لم يُحفظ بعد)", style = MaterialTheme.typography.titleMedium)
-            Button(
+            val incomingSummary = Backup.summarize(snapshot)
+            Text("من الملف (لم يُحفظ بعد)", style = AppType.Section, color = p.ink)
+            if (snapshot.oddRates > 0) {
+                Surface(shape = RoundedCornerShape(12.dp), color = p.warn, contentColor = p.warnInk) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Glyph(IconPaths.Warning, size = 18.dp, color = p.warnInk)
+                        Text(
+                            "الحفظ معطّل لأن ${snapshot.oddRates} سجل يحتوي سعر ساعة غير صحيح (كسري أو صفر).",
+                            style = AppType.Label
+                        )
+                    }
+                }
+            }
+            Tap(
                 onClick = { confirm = true },
-                enabled = snapshot.oddRates == 0,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("حفظ في التطبيق") }
-            Report(Backup.summarize(snapshot))
-            if (confirm) AlertDialog(
-                onDismissRequest = { confirm = false },
-                title = { Text("حفظ البيانات؟") },
-                text = { Text("ستستبدل ${snapshot.records.size} سجلًا من الملف البيانات المحفوظة في التطبيق الجديد.") },
-                confirmButton = { TextButton(onClick = { confirm = false; save(text, snapshot) }) { Text("حفظ") } },
-                dismissButton = { TextButton(onClick = { confirm = false }) { Text("إلغاء") } }
-            )
-        } else saved?.let {
-            Text("المحفوظ في التطبيق", style = MaterialTheme.typography.titleMedium)
-            Report(it)
+                color = p.green,
+                ink = p.onGreen,
+                enabled = snapshot.oddRates == 0 && !busy,
+                modifier = Modifier.fillMaxWidth().testTag("save_import_button")
+            ) {
+                Text("حفظ في التطبيق", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+            }
+            ReportCard(incomingSummary)
+
+            if (confirm) {
+                val existingCount = saved?.current?.records?.plus(saved?.archivedRecords ?: 0) ?: 0
+                AlertDialog(
+                    onDismissRequest = { confirm = false },
+                    containerColor = p.card,
+                    titleContentColor = p.ink,
+                    textContentColor = p.ink,
+                    title = { Text("استبدال البيانات المحفوظة؟", style = AppType.Section) },
+                    text = {
+                        Text(
+                            if (existingCount > 0) {
+                                "سيُستبدل $existingCount سجل محفوظ حالياً بـ ${snapshot.records.size} سجل من الملف المختار."
+                            } else {
+                                "سيُحفظ ${snapshot.records.size} سجل من الملف المختار داخل التطبيق."
+                            },
+                            style = AppType.Body
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = { confirm = false; save(text, snapshot) },
+                            modifier = Modifier.testTag("confirm_import_button")
+                        ) { Text("استبدال وحفظ", color = p.money, fontWeight = FontWeight.Bold) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirm = false }) { Text("إلغاء", color = p.sub) }
+                    }
+                )
+            }
+        } else {
+            saved?.let {
+                Text("المحفوظ في التطبيق", style = AppType.Section, color = p.ink)
+                ReportCard(it)
+            }
         }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("رجوع") }
     }
 
     locked?.let { text ->
         AlertDialog(
-            onDismissRequest = { locked = null; password = "" },
-            title = { Text("الملف مشفر") },
+            onDismissRequest = {
+                if (!busy) {
+                    locked = null
+                    password = ""
+                    passwordError = ""
+                }
+            },
+            containerColor = p.card,
+            titleContentColor = p.ink,
+            textContentColor = p.ink,
+            title = { Text("الملف مشفر", style = AppType.Section) },
             text = {
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = { password = it; passwordError = "" },
                     label = { Text("كلمة السر") },
                     visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
+                    singleLine = true,
+                    isError = passwordError.isNotEmpty(),
+                    supportingText = if (passwordError.isNotEmpty()) {
+                        { Text(passwordError, color = p.red) }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth().testTag("backup_password_input")
                 )
             },
             confirmButton = {
-                TextButton(onClick = { load(text, password); locked = null; password = "" }) { Text("فتح") }
+                TextButton(
+                    onClick = { load(text, password) },
+                    enabled = password.isNotEmpty() && !busy,
+                    modifier = Modifier.testTag("unlock_backup_button")
+                ) { Text(if (busy) "جارٍ الفتح…" else "فتح", color = p.money, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { locked = null; password = "" }) { Text("إلغاء") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { locked = null; password = ""; passwordError = "" },
+                    enabled = !busy
+                ) { Text("إلغاء", color = p.sub) }
+            }
         )
     }
 }
 
 @Composable
-private fun Report(s: Summary) {
-    val format = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
-    fun money(cents: Long) = "\u2066${format.format(cents / 100.0)} ${s.currency}\u2069"
+private fun ReportCard(s: Summary) {
+    val p = LocalPalette.current
     val minutes = Math.round(s.current.minutes)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = p.card,
+        border = BorderStroke(1.dp, p.line)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("الفترة الحالية", style = AppType.Section, color = p.ink)
+            ReportRow("السجلات", "${s.current.records}")
+            ReportRow("أيام العمل", "${s.current.days}")
+            ReportRow("الساعات", ltr("${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"))
+            ReportRow("أجر العمل", Money.format(s.current.work, s.currency), p.money)
+            ReportRow("الكريدي", Money.format(s.current.advances, s.currency), p.red)
+            ReportRow("المرحّل", Money.format(s.carry, s.currency))
+            HorizontalDivider(color = p.line)
+            ReportRow("المستحق", Money.format(s.due, s.currency), p.ink, bold = true)
+            ReportRow("العناصر", "${s.items}")
+            HorizontalDivider(color = p.line)
+            Text("الأرشيف", style = AppType.Section, color = p.ink)
+            ReportRow("الدفعات", "${s.payments.size}")
+            ReportRow("سجلات الأرشيف", "${s.archivedRecords}")
+            ReportRow("عناصر الأرشيف", "${s.archivedItems}")
+            ReportRow("سلة المحذوفات", "${s.trash}")
+            if (s.oddRates > 0) {
+                Text("تنبيه: ${s.oddRates} سجل بسعر ساعة غير صحيح.", color = p.red, style = AppType.Label)
+            }
+            s.payments.forEachIndexed { index, payment ->
+                HorizontalDivider(color = p.line)
+                Text("الدفعة ${index + 1} · ${ltr(payment.date)}", style = AppType.Label.tabular().copy(fontWeight = FontWeight.Bold), color = p.ink)
+                ReportRow("المستحق", Money.format(payment.due, s.currency))
+                ReportRow("المستلم", Money.format(payment.received, s.currency))
+            }
+        }
+    }
+}
 
-    Text("الفترة الحالية", style = MaterialTheme.typography.titleMedium)
-    Text("السجلات: ${s.current.records}")
-    Text("أيام العمل: ${s.current.days}")
-    Text("الساعات: \u2066${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}\u2069")
-    Text("أجر العمل: ${money(s.current.work)}")
-    Text("الكريدي: ${money(s.current.advances)}")
-    Text("المرحَّل: ${money(s.carry)}")
-    Text("المستحق: ${money(s.due)}", style = MaterialTheme.typography.titleMedium)
-    Text("العناصر: ${s.items}")
-    HorizontalDivider()
-    Text("الأرشيف", style = MaterialTheme.typography.titleMedium)
-    Text("الدفعات: ${s.payments.size}")
-    Text("سجلات الأرشيف: ${s.archivedRecords}")
-    Text("عناصر الأرشيف: ${s.archivedItems}")
-    Text("سلة المحذوفات: ${s.trash}")
-    if (s.oddRates > 0) Text("تنبيه: ${s.oddRates} سجل بسعر ساعة غير صحيح.", color = MaterialTheme.colorScheme.error)
-    s.payments.forEachIndexed { index, p ->
-        HorizontalDivider()
-        Text("الدفعة ${index + 1} · \u2066${p.date}\u2069")
-        Text("المستحق ${money(p.due)} · المستلم ${money(p.received)}")
+@Composable
+private fun ReportRow(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color = LocalPalette.current.ink, bold: Boolean = false) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = if (bold) AppType.Body.copy(fontWeight = FontWeight.Bold) else AppType.Body, color = if (bold) p.ink else p.sub)
+        Text(value, style = if (bold) AppType.Section.tabular() else AppType.Numeral, color = valueColor)
     }
 }

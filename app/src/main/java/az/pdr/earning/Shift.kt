@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -93,26 +94,84 @@ fun pickTime(context: Context, value: String, onPick: (String) -> Unit) {
 }
 
 @Composable
-fun ShiftBar(state: ShiftState, now: Long) {
+fun ShiftBar(state: ShiftState, now: Long, alertHours: Int = 16) {
     val p = LocalPalette.current
     val context = LocalContext.current
-    state.undo?.let { undo ->
-        LaunchedEffect(undo) {
+    val undo = state.undo
+    LaunchedEffect(undo) {
+        if (undo != null) {
             delay(7000)
             state.undo = null
         }
-        Surface(shape = RoundedCornerShape(16.dp), color = p.card, contentColor = p.ink, shadowElevation = 6.dp) {
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 4.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(undo.text, Modifier.weight(1f))
-                Tap({ undo.run(); state.undo = null }, p.card) { Text("تراجع", fontWeight = FontWeight.Bold) }
+    }
+    androidx.compose.animation.AnimatedVisibility(visible = undo != null) {
+        undo?.let { current ->
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = p.card,
+                contentColor = p.ink,
+                border = androidx.compose.foundation.BorderStroke(1.dp, p.edge),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(current.text, Modifier.weight(1f), style = AppType.Body)
+                    Tap(
+                        onClick = { current.run(); state.undo = null },
+                        color = p.chip,
+                        modifier = Modifier.testTag("undo_button")
+                    ) {
+                        Glyph(IconPaths.Restore, size = 16.dp)
+                        Text("تراجع", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                    }
+                }
             }
         }
     }
     val s = state.shift ?: return
-    if (now - s.began() > 16 * 3_600_000L) Text("مضى وقت طويل على الدخول. تأكد من وقت الخروج.", Modifier.background(p.card, RoundedCornerShape(8.dp)).padding(8.dp, 4.dp), color = p.red, fontSize = 12.sp)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Tap({ pickTime(context, s.start, state::setStart) }, p.card) { Text("دخلت ${ltr(s.start)} ✎") }
-        Tap(state::toggleBreak, p.card) { Text(if (s.breakAt > 0) "أنهِ الاستراحة" else "استراحة") }
+    if (now - s.began() > alertHours * 3_600_000L) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = p.warn,
+            contentColor = p.warnInk
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Glyph(IconPaths.Warning, size = 18.dp, color = p.warnInk)
+                Text(
+                    "مضى أكثر من $alertHours ساعة على الدخول. تأكد من وقت الخروج.",
+                    style = AppType.Label.copy(fontWeight = FontWeight.Medium)
+                )
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Tap(
+            onClick = { pickTime(context, s.start, state::setStart) },
+            color = p.card,
+            modifier = Modifier.weight(1f)
+        ) {
+            Glyph(IconPaths.Edit, size = 16.dp, color = p.sub)
+            Text("دخلت ${ltr(s.start)}", style = AppType.Numeral)
+        }
+        Tap(
+            onClick = state::toggleBreak,
+            color = if (s.breakAt > 0) p.warn else p.card,
+            ink = if (s.breakAt > 0) p.warnInk else p.ink
+        ) {
+            Text(
+                if (s.breakAt > 0) "أنهِ الاستراحة" else "استراحة",
+                style = AppType.Body.copy(fontWeight = FontWeight.Bold)
+            )
+        }
     }
 }
-

@@ -12,6 +12,7 @@ import androidx.room3.RoomDatabase
 import androidx.room3.Transaction
 import androidx.room3.Update
 import androidx.sqlite.driver.AndroidSQLiteDriver
+import org.json.JSONObject
 import java.io.File
 
 @Entity(tableName = "records")
@@ -54,7 +55,10 @@ data class Snapshot(
     val pays: List<PayRow>,
     val jobs: List<JobRow>,
     val oddRates: Int
-)
+) {
+    val defaultRate: Int
+        get() = runCatching { JSONObject(header).optInt("rate", 10) }.getOrDefault(10).takeIf { it > 0 } ?: 10
+}
 
 @Dao
 abstract class StoreDao {
@@ -79,6 +83,8 @@ abstract class StoreDao {
     @Insert abstract suspend fun addRecord(row: RecordRow): Long
     @Update abstract suspend fun updateRecord(row: RecordRow)
     @Query("DELETE FROM records WHERE n = :n") abstract suspend fun removeRecord(n: Long)
+    @Query("UPDATE records SET deletedAt = 0 WHERE n = :n") abstract suspend fun restoreRecord(n: Long)
+    @Query("DELETE FROM records WHERE deletedAt > 0") abstract suspend fun clearTrash()
 
     @Transaction
     open suspend fun replace(s: Snapshot) {
@@ -93,12 +99,18 @@ abstract class StoreDao {
         addJobs(s.jobs)
         addMeta(MetaRow(s.header))
     }
+
+    @Transaction
+    open suspend fun setHeader(header: String) {
+        clearMeta()
+        addMeta(MetaRow(header))
+    }
 }
 
 @Database(
     entities = [RecordRow::class, PaymentRow::class, PayRow::class, JobRow::class, MetaRow::class],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): StoreDao
@@ -131,12 +143,25 @@ object Store {
         return dao.addRecord(row)
     }
 
+    suspend fun updateHeader(c: Context, mutate: JSONObject.() -> Unit) {
+        val dao = dao(c)
+        val obj = runCatching { JSONObject(dao.header() ?: "{}") }.getOrDefault(JSONObject())
+        obj.mutate()
+        dao.setHeader(obj.toString())
+    }
+
+    suspend fun restore(c: Context, n: Long) = dao(c).restoreRecord(n)
+
+    suspend fun clearTrash(c: Context) = dao(c).clearTrash()
+
     suspend fun remove(c: Context, n: Long) = dao(c).removeRecord(n)
 
     suspend fun load(c: Context): Snapshot? {
         val dao = dao(c)
         val header = dao.header() ?: return null
         val (currency, carry) = Backup.headerValues(header)
-        return Snapshot(header, currency, carry, dao.records(), dao.payments(), dao.pays(), dao.jobs(), 0)
+        val records = dao.records()
+        val oddRates = records.count { Money.isRateOdd(it) }
+        return Snapshot(header, currency, carry, records, dao.payments(), dao.pays(), dao.jobs(), oddRates)
     }
 }
