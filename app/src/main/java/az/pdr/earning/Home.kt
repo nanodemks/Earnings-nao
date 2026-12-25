@@ -41,13 +41,16 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 import kotlinx.coroutines.withContext
 
 private val number = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
 private val day = DateTimeFormatter.ofPattern("EEEE، d MMMM", Locale.forLanguageTag("ar"))
-private fun num(cents: Long) = number.format(cents / 100.0)
-private fun ltr(text: String) = "\u2066$text\u2069"
-private fun pay(r: RecordRow) = if (r.remote) r.cents else Math.round(r.mins * r.rate * 100 / 60)
+internal fun num(cents: Long) = number.format(cents / 100.0)
+internal fun ltr(text: String) = "\u2066$text\u2069"
+internal fun pay(r: RecordRow) = if (r.remote) r.cents else Math.round(r.mins * r.rate * 100 / 60)
 
 @Composable
 fun Home(onSettings: () -> Unit) {
@@ -55,14 +58,17 @@ fun Home(onSettings: () -> Unit) {
     val p = LocalPalette.current
     var data by remember { mutableStateOf<Snapshot?>(null) }
     var message by remember { mutableStateOf("جارٍ القراءة…") }
-    LaunchedEffect(Unit) {
+    val shifts = remember { ShiftState(context) }
+    val scope = rememberCoroutineScope()
+    var version by remember { mutableIntStateOf(0) }
+    LaunchedEffect(version) {
         withContext(Dispatchers.IO) { runCatching { Store.load(context) } }
             .onSuccess { data = it; message = if (it == null) "لا توجد بيانات. افتح الإعدادات ثم «استيراد»." else "" }
             .onFailure { message = "تعذرت قراءة البيانات: ${it.message}" }
     }
     val soon: () -> Unit = { Toast.makeText(context, "يعمل في مرحلة لاحقة", Toast.LENGTH_SHORT).show() }
 
-    Scaffold(containerColor = p.bg, contentColor = p.ink, bottomBar = { Dock(soon) }) { insets ->
+    Scaffold(containerColor = p.bg, contentColor = p.ink, bottomBar = { Dock(soon, shifts) }) { insets ->
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -90,6 +96,11 @@ fun Home(onSettings: () -> Unit) {
                 items(days, key = { it }) { Day(it, records[it].orEmpty(), jobs[it].orEmpty(), s.currency) }
             }
         }
+    }
+    val open = shifts.shift
+    if (shifts.sheet && open != null) {
+        val rate = data?.let { JSONObject(it.header).optInt("rate", 10) }?.takeIf { it > 0 } ?: 10
+        ShiftSheet(shifts, open, data?.currency ?: "DH", rate, scope) { version++ }
     }
 }
 
@@ -198,18 +209,34 @@ private fun Entry(index: Int, name: String, amount: String, color: Color, sub: S
 }
 
 @Composable
-private fun Dock(soon: () -> Unit) {
+private fun Dock(soon: () -> Unit, shifts: ShiftState) {
     val p = LocalPalette.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(shifts.shift) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(5000)
+        }
+    }
     Column(
         Modifier.background(p.bg).navigationBarsPadding().padding(14.dp, 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        ShiftBar(shifts, now)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tap(soon, p.card, radius = 50, shadow = 2) {
-                Box(Modifier.size(20.dp).border(3.dp, p.ink, CircleShape))
-                Text("دخول العمل", fontWeight = FontWeight.Bold)
+            Box(Modifier.weight(1f)) {
+                val s = shifts.shift
+                Tap({ if (s == null) shifts.clockIn() else shifts.sheet = true; Unit }, p.card, radius = 50, shadow = 2) {
+                    Box(Modifier.size(22.dp).border(3.dp, p.ink, CircleShape), contentAlignment = Alignment.Center) {
+                        if (s == null) Box(Modifier.size(10.dp).border(1.5.dp, p.sub, CircleShape))
+                        else Box(Modifier.size(10.dp).background(p.amber, CircleShape))
+                    }
+                    Text(
+                        if (s == null) "دخول العمل" else "${ltr(clock(s.netMins(now)))} · ${if (s.breakAt > 0) "استراحة" else "في العمل"}",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
-            Spacer(Modifier.weight(1f))
             Tap(soon, p.card, shadow = 2) { Text("···", fontWeight = FontWeight.Bold) }
             Tap(soon, p.green, ink = p.onGreen, shadow = 4) { Text("+ عنصر", fontWeight = FontWeight.Bold) }
         }
@@ -246,7 +273,7 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun Tap(
+internal fun Tap(
     onClick: () -> Unit, color: Color, modifier: Modifier = Modifier, ink: Color = LocalPalette.current.ink,
     radius: Int = 12, shadow: Int = 0, content: @Composable RowScope.() -> Unit
 ) {

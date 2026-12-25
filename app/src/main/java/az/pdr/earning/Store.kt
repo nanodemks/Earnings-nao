@@ -75,6 +75,9 @@ abstract class StoreDao {
     @Insert abstract suspend fun addJobs(rows: List<JobRow>)
     @Insert abstract suspend fun addMeta(row: MetaRow)
 
+    @Insert abstract suspend fun addRecord(row: RecordRow): Long
+    @Query("DELETE FROM records WHERE n = :n") abstract suspend fun removeRecord(n: Long)
+
     @Transaction
     open suspend fun replace(s: Snapshot) {
         clearRecords()
@@ -115,6 +118,14 @@ object Store {
         dao(c).replace(snapshot)
         File(c.filesDir, "import-original.json").writeText(original)
     }
+
+    suspend fun add(c: Context, row: RecordRow): Long {
+        val dao = dao(c)
+        if (dao.header() == null) dao.addMeta(MetaRow("{}"))
+        return dao.addRecord(row)
+    }
+
+    suspend fun remove(c: Context, n: Long) = dao(c).removeRecord(n)
 
     suspend fun load(c: Context): Snapshot? {
         val dao = dao(c)
