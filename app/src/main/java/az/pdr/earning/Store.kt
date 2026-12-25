@@ -95,6 +95,10 @@ abstract class StoreDao {
     @Query("UPDATE records SET batch = 0 WHERE batch = :batch") abstract suspend fun restoreRecordsFromBatch(batch: Long)
     @Query("UPDATE jobs SET batch = :batch WHERE n = :n") abstract suspend fun moveJobToBatch(n: Long, batch: Long)
     @Query("UPDATE jobs SET batch = 0 WHERE batch = :batch") abstract suspend fun restoreJobsFromBatch(batch: Long)
+    @Insert abstract suspend fun addJob(row: JobRow): Long
+    @Update abstract suspend fun updateJob(row: JobRow)
+    @Query("DELETE FROM jobs WHERE n = :n") abstract suspend fun removeJob(n: Long)
+    @Query("DELETE FROM jobs WHERE deletedAt > 0") abstract suspend fun clearJobsTrash()
 
     @Transaction
     open suspend fun replace(s: Snapshot) {
@@ -188,6 +192,162 @@ abstract class StoreDao {
         setHeader(updatedHeader)
         return true
     }
+
+    @Transaction
+    open suspend fun saveJob(
+        draft: JobRow,
+        inlineRemoteWageCents: Long?,
+        updatedRwCents: Long?,
+        rwProvided: Boolean,
+        nowId: Long
+    ): Pair<Long, String> {
+        if (header() == null) addMeta(MetaRow("{}"))
+        val allJobs = jobs()
+        val allRecs = records()
+        val normalized = if (!draft.remote) draft.copy(rid = 0L, wage = -1L) else draft
+        val savedJob: JobRow
+        if (normalized.n == 0L) {
+            val nextOldId = maxOf(nowId, (allJobs.maxOfOrNull { it.oldId } ?: 0L) + 1L)
+            val created = normalized.copy(oldId = nextOldId, t = nowId, deletedAt = 0L, ab = 0L)
+            val newN = addJob(created)
+            savedJob = created.copy(n = newN)
+        } else {
+            updateJob(normalized)
+            savedJob = normalized
+        }
+
+        var message = ""
+        if (inlineRemoteWageCents != null && inlineRemoteWageCents > 0L && savedJob.remote) {
+            val existingLinkedIds = allJobs.asSequence().filter { it.deletedAt == 0L && it.rid != 0L }.map { it.rid }.toSet()
+            val targetRec = allRecs
+                .filter {
+                    it.batch == 0L && it.deletedAt == 0L && it.type == "work" && it.remote &&
+                        it.mins == 0.0 && it.date == savedJob.date && it.oldId in existingLinkedIds
+                }
+                .maxByOrNull { it.oldId }
+
+            if (targetRec != null) {
+                val linkedJob = savedJob.copy(rid = targetRec.oldId, wage = inlineRemoteWageCents)
+                updateJob(linkedJob)
+                val group = (allJobs.filter { it.n != savedJob.n && it.deletedAt == 0L && it.rid == targetRec.oldId }) + linkedJob
+                val nextTotal = targetRec.cents + inlineRemoteWageCents
+                updateRecord(targetRec.copy(cents = nextTotal, note = Jobs.remoteNote(group)))
+                message = "أُضيفت ${Money.formatNum(inlineRemoteWageCents)} إلى أجرة عن بعد (المجموع ${Money.formatNum(nextTotal)})"
+            } else {
+                val usedIds = allRecs.map { it.oldId }.toSet()
+                var recOldId = nowId
+                while (recOldId in usedIds) recOldId++
+                val linkedJob = savedJob.copy(rid = recOldId, wage = inlineRemoteWageCents)
+                updateJob(linkedJob)
+                addRecord(
+                    RecordRow(
+                        batch = 0L,
+                        oldId = recOldId,
+                        type = "work",
+                        date = savedJob.date,
+                        startTime = "",
+                        endTime = "",
+                        brk = 0.0,
+                        mins = 0.0,
+                        rate = 0,
+                        cents = inlineRemoteWageCents,
+                        remote = true,
+                        note = Jobs.remoteNote(listOf(linkedJob)),
+                        deletedAt = 0L
+                    )
+                )
+                message = "سُجّلت أجرة عن بعد ${Money.formatNum(inlineRemoteWageCents)}"
+            }
+        } else if (rwProvided && savedJob.remote && savedJob.rid != 0L) {
+            val nextWage = updatedRwCents ?: -1L
+            val updated = savedJob.copy(wage = nextWage)
+            updateJob(updated)
+            val rec = allRecs.firstOrNull { it.oldId == savedJob.rid && it.batch == 0L && it.deletedAt == 0L }
+            val group = allJobs.filter { it.deletedAt == 0L && it.rid == savedJob.rid && it.n != savedJob.n } + updated
+            if (rec != null && group.all { it.wage >= 0L }) {
+                val total = group.sumOf { it.wage }
+                if (total > 0L && total != rec.cents) {
+                    updateRecord(rec.copy(cents = total))
+                    message = "أجرة السجل صارت ${Money.formatNum(total)}"
+                }
+            }
+        }
+        return savedJob.n to message
+    }
+
+    @Transaction
+    open suspend fun convertRemoteJobs(jobWages: Map<Long, Long>, date: String, nowId: Long): Long {
+        if (jobWages.isEmpty()) return 0L
+        if (header() == null) addMeta(MetaRow("{}"))
+        val allJobs = jobs()
+        val allRecs = records()
+        val selected = allJobs.filter { it.n in jobWages.keys && it.deletedAt == 0L }
+        if (selected.isEmpty()) return 0L
+        val total = jobWages.values.sum()
+        if (total <= 0L) return 0L
+
+        val usedIds = allRecs.map { it.oldId }.toSet()
+        var recOldId = nowId
+        while (recOldId in usedIds) recOldId++
+
+        addRecord(
+            RecordRow(
+                batch = 0L,
+                oldId = recOldId,
+                type = "work",
+                date = date,
+                startTime = "",
+                endTime = "",
+                brk = 0.0,
+                mins = 0.0,
+                rate = 0,
+                cents = total,
+                remote = true,
+                note = Jobs.remoteNote(selected),
+                deletedAt = 0L
+            )
+        )
+        selected.forEach { j ->
+            val w = jobWages[j.n] ?: 0L
+            updateJob(j.copy(rid = recOldId, wage = w))
+        }
+        return recOldId
+    }
+
+    @Transaction
+    open suspend fun trashJob(n: Long, deletedAt: Long): JobRow? {
+        val row = jobs().firstOrNull { it.n == n } ?: return null
+        val trashed = row.copy(deletedAt = deletedAt, ab = row.batch, batch = 0L)
+        updateJob(trashed)
+        return row
+    }
+
+    @Transaction
+    open suspend fun restoreJob(n: Long): Boolean {
+        val row = jobs().firstOrNull { it.n == n } ?: return false
+        val targetBatch = if (row.ab != 0L && payments().any { it.id == row.ab }) row.ab else 0L
+        updateJob(row.copy(batch = targetBatch, deletedAt = 0L, ab = 0L))
+        return true
+    }
+
+    @Transaction
+    open suspend fun renameOrMergeTag(kind: TagKind, targetKey: String, newName: String): Int {
+        var changed = 0
+        jobs().filter { it.deletedAt == 0L }.forEach { j ->
+            val updated = Jobs.renameOrMergeJob(j, kind, targetKey, newName)
+            if (updated != null && updated != j) {
+                updateJob(updated)
+                changed++
+            }
+        }
+        return changed
+    }
+
+    @Transaction
+    open suspend fun clearAllTrash() {
+        clearTrash()
+        clearJobsTrash()
+    }
 }
 
 @Database(
@@ -241,9 +401,33 @@ object Store {
 
     suspend fun undoLastBatch(c: Context): Boolean = dao(c).undoLastBatch()
 
+    suspend fun saveJob(
+        c: Context,
+        draft: JobRow,
+        inlineRemoteWageCents: Long? = null,
+        updatedRwCents: Long? = null,
+        rwProvided: Boolean = false
+    ): Pair<Long, String> =
+        dao(c).saveJob(draft, inlineRemoteWageCents, updatedRwCents, rwProvided, System.currentTimeMillis())
+
+    suspend fun putJob(c: Context, row: JobRow) = dao(c).updateJob(row)
+
+    suspend fun convertRemoteJobs(c: Context, jobWages: Map<Long, Long>, date: String): Long =
+        dao(c).convertRemoteJobs(jobWages, date, System.currentTimeMillis())
+
+    suspend fun trashJob(c: Context, n: Long, deletedAt: Long = System.currentTimeMillis()): JobRow? =
+        dao(c).trashJob(n, deletedAt)
+
+    suspend fun restoreJob(c: Context, n: Long): Boolean = dao(c).restoreJob(n)
+
+    suspend fun removeJob(c: Context, n: Long) = dao(c).removeJob(n)
+
+    suspend fun renameOrMergeTag(c: Context, kind: TagKind, targetKey: String, newName: String): Int =
+        dao(c).renameOrMergeTag(kind, targetKey, newName)
+
     suspend fun restore(c: Context, n: Long) = dao(c).restoreRecord(n)
 
-    suspend fun clearTrash(c: Context) = dao(c).clearTrash()
+    suspend fun clearTrash(c: Context) = dao(c).clearAllTrash()
 
     suspend fun remove(c: Context, n: Long) = dao(c).removeRecord(n)
 

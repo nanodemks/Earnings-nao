@@ -28,6 +28,8 @@ import java.time.LocalDate
 @Composable
 fun ArchiveScreen(
     data: Snapshot?,
+    appPrefs: AppPrefs,
+    shifts: ShiftState,
     onDataChanged: () -> Unit,
     onSettings: () -> Unit,
     onOpenHome: () -> Unit
@@ -37,20 +39,26 @@ fun ArchiveScreen(
     val scope = rememberCoroutineScope()
     val currency = data?.currency ?: "DH"
 
+    val allRecords = remember(data) { data?.records.orEmpty() }
+    val allJobs = remember(data) { data?.jobs.orEmpty() }
+    val liveOldIds = remember(allRecords) { Jobs.liveRecordOldIds(allRecords) }
+    val wageParts = remember(allRecords, allJobs) { Jobs.wageParts(allRecords, allJobs) }
+
     val ordered = remember(data) { Batches.sortPayments(data?.payments.orEmpty()) }
     val newestFirst = remember(ordered) { ordered.asReversed() }
     val totalReceived = remember(ordered) { ordered.sumOf { it.received } }
     val paysByBatch = remember(data) { data?.pays.orEmpty().groupBy { it.batch } }
-    val recordsByBatch = remember(data) {
-        data?.records.orEmpty().filter { it.deletedAt == 0L }.groupBy { it.batch }
+    val recordsByBatch = remember(allRecords) {
+        allRecords.filter { it.deletedAt == 0L }.groupBy { it.batch }
     }
-    val jobsByBatch = remember(data) {
-        data?.jobs.orEmpty().filter { it.deletedAt == 0L }.groupBy { it.batch }
+    val jobsByBatch = remember(allJobs) {
+        allJobs.filter { it.deletedAt == 0L }.groupBy { it.batch }
     }
 
     var expandedId by remember { mutableStateOf<Long?>(null) }
     var editingBatch by remember { mutableStateOf<PaymentRow?>(null) }
     var editingPay by remember { mutableStateOf<PayRow?>(null) }
+    var editingJob by remember { mutableStateOf<JobRow?>(null) }
     var showPaySheet by remember { mutableStateOf(false) }
     var confirmUndo by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -155,7 +163,7 @@ fun ArchiveScreen(
                     val orderedIndex = ordered.indexOfFirst { it.id == batch.id }
                     val kind = Batches.remKind(ordered, orderedIndex)
                     val records = recordsByBatch[batch.id].orEmpty().sortedWith(compareBy({ it.date }, { it.oldId }))
-                    val jobs = jobsByBatch[batch.id].orEmpty()
+                    val jobs = jobsByBatch[batch.id].orEmpty().sortedWith(compareBy({ it.date }, { it.t }, { it.oldId }))
                     val subPays = Batches.sortSubPays(
                         paysByBatch[batch.id].orEmpty().ifEmpty {
                             listOf(PayRow(batch.id, 1L, batch.paidAt, batch.received, ""))
@@ -166,7 +174,9 @@ fun ArchiveScreen(
                         batch = batch,
                         kind = kind,
                         records = records,
-                        jobsCount = jobs.size,
+                        jobs = jobs,
+                        wageParts = wageParts,
+                        liveOldIds = liveOldIds,
                         subPays = subPays,
                         currency = currency,
                         expanded = expanded,
@@ -180,7 +190,8 @@ fun ArchiveScreen(
                             editingBatch = batch
                             editingPay = pay
                             showPaySheet = true
-                        }
+                        },
+                        onEditJob = { job -> editingJob = job }
                     )
                 }
 
@@ -226,6 +237,17 @@ fun ArchiveScreen(
                 editingPay = null
                 onDataChanged()
             }
+        )
+    }
+
+    if (editingJob != null) {
+        JobSheet(
+            data = data,
+            appPrefs = appPrefs,
+            shifts = shifts,
+            edit = editingJob,
+            onClose = { editingJob = null },
+            onChanged = onDataChanged
         )
     }
 
@@ -283,13 +305,16 @@ private fun BatchStatementCard(
     batch: PaymentRow,
     kind: RemKind,
     records: List<RecordRow>,
-    jobsCount: Int,
+    jobs: List<JobRow>,
+    wageParts: WageParts,
+    liveOldIds: Set<Long>,
     subPays: List<PayRow>,
     currency: String,
     expanded: Boolean,
     onToggle: () -> Unit,
     onAddSubPay: () -> Unit,
-    onEditSubPay: (PayRow) -> Unit
+    onEditSubPay: (PayRow) -> Unit,
+    onEditJob: (JobRow) -> Unit
 ) {
     val p = LocalPalette.current
     val dates = remember(records) { records.map { it.date }.filter { it.isNotBlank() }.sorted() }
@@ -367,7 +392,7 @@ private fun BatchStatementCard(
                     StatementRow("مجموع الساعات", ltr(clock(mins)))
                     StatementRow("الأجور", Money.format(workCents, currency), p.money)
                     StatementRow("الكريدي", Money.formatSigned(-advCents, currency), p.red)
-                    if (jobsCount > 0) StatementRow("العناصر المرفقة", ltr("$jobsCount"))
+                    if (jobs.isNotEmpty()) StatementRow("العناصر المرفقة", ltr("${jobs.size}"))
                     HorizontalDivider(color = p.line)
                     StatementRow("كان المستحق", Money.formatSigned(batch.due, currency), p.ink, bold = true)
                     StatementRow(
@@ -447,6 +472,44 @@ private fun BatchStatementCard(
                                     style = AppType.Numeral,
                                     color = if (work) p.money else p.red
                                 )
+                            }
+                        }
+                    }
+
+                    if (jobs.isNotEmpty()) {
+                        HorizontalDivider(color = p.line)
+                        Text("العناصر (${jobs.size})", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)
+                        jobs.forEach { j ->
+                            val remoteWage = Jobs.displayWageForJob(j, wageParts)
+                            val isUncounted = j.remote && !Jobs.isSettled(j, liveOldIds)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(p.card, RoundedCornerShape(12.dp))
+                                    .clickable { onEditJob(j) }
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        Jobs.isoName(j.dev.ifBlank { j.pr }),
+                                        style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                        color = p.ink
+                                    )
+                                    val subParts = buildList {
+                                        add(ltr(j.date))
+                                        if (j.dev.isNotBlank() && j.pr.isNotBlank()) add(Jobs.isoName(j.pr))
+                                        when {
+                                            remoteWage != null -> add("أجرة ${Money.format(remoteWage, currency)}")
+                                            isUncounted -> add("غير محسوب")
+                                            j.remote -> add("عن بعد")
+                                        }
+                                    }
+                                    Text(subParts.joinToString(" · "), style = AppType.Label, color = p.sub)
+                                }
+                                Text(Money.formatNum(j.cents), style = AppType.Numeral, color = p.ink)
                             }
                         }
                     }

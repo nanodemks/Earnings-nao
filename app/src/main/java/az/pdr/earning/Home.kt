@@ -61,6 +61,9 @@ fun Home(
 
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RecordRow?>(null) }
+    var addingJob by remember { mutableStateOf(false) }
+    var editingJob by remember { mutableStateOf<JobRow?>(null) }
+    var convertingRemote by remember { mutableStateOf(false) }
     var paying by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -69,11 +72,16 @@ fun Home(
     val activeFilter = query.isNotBlank() || filter != RecordFilter.ALL
     val normalizedQuery = query.trim().lowercase(Locale.ROOT)
     val summary = remember(data) { data?.let(Backup::summarize) }
-    val allCurrentRecords = remember(data) {
-        data?.records.orEmpty().filter { it.batch == 0L && it.deletedAt == 0L }
+    val allRecords = remember(data) { data?.records.orEmpty() }
+    val allJobs = remember(data) { data?.jobs.orEmpty() }
+    val liveOldIds = remember(allRecords) { Jobs.liveRecordOldIds(allRecords) }
+    val wageParts = remember(allRecords, allJobs) { Jobs.wageParts(allRecords, allJobs) }
+    val uncountedRemote = remember(allJobs, allRecords) { Jobs.uncountedRemote(allJobs, allRecords) }
+    val allCurrentRecords = remember(allRecords) {
+        allRecords.filter { it.batch == 0L && it.deletedAt == 0L }
     }
-    val allCurrentJobs = remember(data) {
-        data?.jobs.orEmpty().filter { it.batch == 0L && it.deletedAt == 0L }
+    val allCurrentJobs = remember(allJobs) {
+        allJobs.filter { it.batch == 0L && it.deletedAt == 0L }
     }
     val filteredRecords = remember(allCurrentRecords, filter, normalizedQuery) {
         allCurrentRecords.filter { r ->
@@ -92,12 +100,22 @@ fun Home(
         }
     }
     val filteredJobs = remember(allCurrentJobs, filter, normalizedQuery) {
-        if (filter != RecordFilter.ALL && normalizedQuery.isEmpty()) emptyList()
-        else allCurrentJobs.filter { j ->
-            if (normalizedQuery.isEmpty()) filter == RecordFilter.ALL
-            else j.dev.lowercase(Locale.ROOT).contains(normalizedQuery) ||
-                j.pr.lowercase(Locale.ROOT).contains(normalizedQuery) ||
-                j.date.contains(normalizedQuery)
+        when {
+            filter == RecordFilter.REMOTE -> allCurrentJobs.filter { j ->
+                j.remote && (normalizedQuery.isEmpty() ||
+                    j.dev.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                    j.pr.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                    j.date.contains(normalizedQuery) ||
+                    "عن بعد".contains(normalizedQuery))
+            }
+            filter != RecordFilter.ALL && normalizedQuery.isEmpty() -> emptyList()
+            else -> allCurrentJobs.filter { j ->
+                if (normalizedQuery.isEmpty()) filter == RecordFilter.ALL
+                else j.dev.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                    j.pr.lowercase(Locale.ROOT).contains(normalizedQuery) ||
+                    j.date.contains(normalizedQuery) ||
+                    (j.remote && "عن بعد".contains(normalizedQuery))
+            }
         }
     }
     val recordsByDay = remember(filteredRecords) { filteredRecords.groupBy { it.date } }
@@ -112,6 +130,7 @@ fun Home(
                 shifts = shifts,
                 alertHours = appPrefs.alertHours,
                 onAdd = { adding = true },
+                onAddJob = { addingJob = true },
                 onSelectTab = { tab ->
                     if (tab == NavTab.ARCHIVE) onOpenArchive()
                 }
@@ -248,6 +267,17 @@ fun Home(
                     )
                 }
 
+                if (uncountedRemote.isNotEmpty() && !activeFilter) {
+                    item {
+                        UncountedRemoteBanner(
+                            count = uncountedRemote.size,
+                            totalCents = uncountedRemote.sumOf { it.cents },
+                            currency = s.currency,
+                            onConvert = { convertingRemote = true }
+                        )
+                    }
+                }
+
                 if (days.isEmpty()) {
                     item {
                         if (activeFilter) {
@@ -276,7 +306,10 @@ fun Home(
                             records = recordsByDay[dateKey].orEmpty(),
                             jobs = jobsByDay[dateKey].orEmpty(),
                             currency = s.currency,
-                            onEdit = { row -> editing = row }
+                            wageParts = wageParts,
+                            liveOldIds = liveOldIds,
+                            onEdit = { row -> editing = row },
+                            onEditJob = { job -> editingJob = job }
                         )
                     }
                 }
@@ -313,6 +346,82 @@ fun Home(
                 onOpenArchive()
             }
         )
+    }
+
+    if (addingJob || editingJob != null) {
+        JobSheet(
+            data = data,
+            appPrefs = appPrefs,
+            shifts = shifts,
+            edit = editingJob,
+            onClose = {
+                addingJob = false
+                editingJob = null
+            },
+            onChanged = onDataChanged
+        )
+    }
+
+    if (convertingRemote && data != null && uncountedRemote.isNotEmpty()) {
+        RemoteConvertSheet(
+            pending = uncountedRemote,
+            currency = data.currency,
+            onClose = { convertingRemote = false },
+            onConverted = {
+                convertingRemote = false
+                onDataChanged()
+            }
+        )
+    }
+}
+
+@Composable
+private fun UncountedRemoteBanner(
+    count: Int,
+    totalCents: Long,
+    currency: String,
+    onConvert: () -> Unit
+) {
+    val p = LocalPalette.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = p.warn,
+        contentColor = p.warnInk,
+        border = BorderStroke(1.dp, p.line)
+    ) {
+        Column(
+            Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(8.dp).background(p.amber, CircleShape))
+                Text(
+                    "عن بعد · غير محسوبة",
+                    Modifier.weight(1f),
+                    style = AppType.Body.copy(fontWeight = FontWeight.Bold),
+                    color = p.warnInk
+                )
+                Text(
+                    ltr("$count · ${Money.format(totalCents, currency)}"),
+                    style = AppType.Numeral,
+                    color = p.warnInk
+                )
+            }
+            Text(
+                "هذه العناصر لم تُربط بعد بسجل أجرة عن بعد، ولا تدخل في نسبة الأيام الحالية.",
+                style = AppType.Label,
+                color = p.warnInk
+            )
+            Tap(
+                onClick = onConvert,
+                color = p.card,
+                ink = p.ink,
+                modifier = Modifier.fillMaxWidth().testTag("convert_remote_button")
+            ) {
+                Text("حوّل إلى أجرة عن بعد", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+            }
+        }
     }
 }
 
@@ -406,11 +515,16 @@ private fun Day(
     records: List<RecordRow>,
     jobs: List<JobRow>,
     currency: String,
-    onEdit: (RecordRow) -> Unit
+    wageParts: WageParts,
+    liveOldIds: Set<Long>,
+    onEdit: (RecordRow) -> Unit,
+    onEditJob: (JobRow) -> Unit
 ) {
     val p = LocalPalette.current
     val wage = Money.workTotalCents(records)
     val total = jobs.sumOf { it.cents }
+    val ratioInfo = Jobs.dayRatio(date, jobs, wageParts, liveOldIds)
+    val ratio = ratioInfo.ratio
     Panel {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -422,15 +536,14 @@ private fun Day(
                 style = AppType.Body.copy(fontWeight = FontWeight.Bold),
                 color = p.ink
             )
-            if (wage > 0 && total > 0) {
-                val r = total.toDouble() / wage
+            if (ratio != null) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (r > 1) p.warn else p.chip,
-                    contentColor = if (r > 1) p.warnInk else p.ink
+                    color = if (ratio > 1) p.warn else p.chip,
+                    contentColor = if (ratio > 1) p.warnInk else p.ink
                 ) {
                     Text(
-                        ltr("${if (r > 1) "▲" else "▼"} ${"%.1f".format(Locale.US, r)}×"),
+                        ltr("${if (ratio > 1) "▲" else "▼"} ${"%.1f".format(Locale.US, ratio)}×"),
                         Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                         style = AppType.Label.tabular().copy(fontWeight = FontWeight.Bold)
                     )
@@ -461,12 +574,23 @@ private fun Day(
                     Text("لا توجد عناصر", Modifier.padding(vertical = 12.dp), color = p.sub, style = AppType.Label)
                 }
                 jobs.forEachIndexed { i, j ->
+                    val isUncounted = j.remote && !Jobs.isSettled(j, liveOldIds)
+                    val remoteWage = Jobs.displayWageForJob(j, wageParts)
+                    val prText = if (j.dev.isBlank()) "" else Jobs.isoName(j.pr)
+                    val extra = when {
+                        remoteWage != null -> "أجرة ${Money.format(remoteWage, currency)}"
+                        j.remote && !isUncounted -> "عن بعد"
+                        else -> ""
+                    }
+                    val subText = listOf(prText, extra).filter { it.isNotBlank() }.joinToString(" · ")
                     Entry(
                         index = i,
-                        name = j.dev.ifBlank { j.pr },
+                        name = Jobs.isoName(j.dev.ifBlank { j.pr }),
                         amount = Money.formatNum(j.cents),
                         color = p.ink,
-                        sub = if (j.dev.isBlank()) "" else j.pr
+                        sub = subText,
+                        badge = if (isUncounted) "غير محسوب" else null,
+                        onClick = { onEditJob(j) }
                     )
                 }
             }
@@ -505,6 +629,7 @@ private fun Entry(
     amount: String,
     color: Color,
     sub: String,
+    badge: String? = null,
     onClick: (() -> Unit)? = null
 ) {
     val p = LocalPalette.current
@@ -523,7 +648,7 @@ private fun Entry(
                 )
             }
             .padding(vertical = 8.dp),
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -543,6 +668,20 @@ private fun Entry(
         if (sub.isNotBlank()) {
             Text(sub, color = p.sub, style = AppType.Label, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        if (!badge.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = p.warn,
+                contentColor = p.warnInk
+            ) {
+                Text(
+                    badge,
+                    Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = AppType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -551,6 +690,7 @@ private fun Dock(
     shifts: ShiftState,
     alertHours: Int,
     onAdd: () -> Unit,
+    onAddJob: () -> Unit,
     onSelectTab: (NavTab) -> Unit
 ) {
     val p = LocalPalette.current
@@ -601,24 +741,16 @@ private fun Dock(
             ) {
                 Glyph(IconPaths.More, size = 20.dp, color = p.ink)
             }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = p.disabledBg,
-                contentColor = p.disabledInk,
-                border = BorderStroke(1.dp, p.line),
+            Tap(
+                onClick = onAddJob,
+                color = p.green,
+                ink = p.onGreen,
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "إضافة عنصر، متاح في مرحلة لاحقة" }
-                    .testTag("add_item_disabled")
+                    .semantics { contentDescription = "إضافة عنصر" }
+                    .testTag("add_item_button"),
+                shadow = 3
             ) {
-                Column(
-                    Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text("+ عنصر", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.disabledInk)
-                    Text("قريباً", style = AppType.Label.copy(fontSize = 10.sp), color = p.disabledInk)
-                }
+                Text("+ عنصر", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
             }
         }
         BottomNavBar(activeTab = NavTab.TODAY, onSelect = onSelectTab)

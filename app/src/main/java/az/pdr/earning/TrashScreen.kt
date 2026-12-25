@@ -25,6 +25,11 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+private sealed interface TrashDeleteTarget {
+    data class Record(val row: RecordRow) : TrashDeleteTarget
+    data class Job(val row: JobRow) : TrashDeleteTarget
+}
+
 @Composable
 fun TrashScreen(
     modifier: Modifier = Modifier,
@@ -37,53 +42,67 @@ fun TrashScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currency = data?.currency ?: "DH"
-    val trashed = remember(data) {
-        data?.records.orEmpty()
-            .filter { it.deletedAt > 0L }
-            .sortedByDescending { it.deletedAt }
+    val trashedRecords = remember(data) {
+        data?.records.orEmpty().filter { it.deletedAt > 0L }.sortedByDescending { it.deletedAt }
     }
-    var deleteTarget by remember { mutableStateOf<RecordRow?>(null) }
+    val trashedJobs = remember(data) {
+        data?.jobs.orEmpty().filter { it.deletedAt > 0L }.sortedByDescending { it.deletedAt }
+    }
+    val totalCount = trashedRecords.size + trashedJobs.size
+    var deleteTarget by remember { mutableStateOf<TrashDeleteTarget?>(null) }
     var confirmEmpty by remember { mutableStateOf(false) }
 
-    fun restore(row: RecordRow) {
+    fun restoreRecord(row: RecordRow) {
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { Store.restore(context, row.n) }
-            }.onSuccess {
-                onDataChanged()
-                shifts.undo = Undo("استُعيد السجل") {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { Store.put(context, row) }
-                        onDataChanged()
+            runCatching { withContext(Dispatchers.IO) { Store.restore(context, row.n) } }
+                .onSuccess {
+                    onDataChanged()
+                    shifts.undo = Undo("استُعيد السجل") {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { Store.put(context, row) }
+                            onDataChanged()
+                        }
                     }
                 }
-            }.onFailure {
-                Toast.makeText(context, "تعذرت الاستعادة: ${it.message}", Toast.LENGTH_LONG).show()
-            }
+                .onFailure { Toast.makeText(context, "تعذرت الاستعادة: ${it.message}", Toast.LENGTH_LONG).show() }
         }
     }
 
-    fun deleteForever(row: RecordRow) {
+    fun restoreJob(row: JobRow) {
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { Store.restoreJob(context, row.n) } }
+                .onSuccess {
+                    onDataChanged()
+                    shifts.undo = Undo("استُعيد العنصر") {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { Store.putJob(context, row) }
+                            onDataChanged()
+                        }
+                    }
+                }
+                .onFailure { Toast.makeText(context, "تعذرت الاستعادة: ${it.message}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    fun deleteForever(target: TrashDeleteTarget) {
         scope.launch {
             runCatching {
-                withContext(Dispatchers.IO) { Store.remove(context, row.n) }
-            }.onSuccess {
-                onDataChanged()
-            }.onFailure {
-                Toast.makeText(context, "تعذر الحذف النهائي: ${it.message}", Toast.LENGTH_LONG).show()
-            }
+                withContext(Dispatchers.IO) {
+                    when (target) {
+                        is TrashDeleteTarget.Record -> Store.remove(context, target.row.n)
+                        is TrashDeleteTarget.Job -> Store.removeJob(context, target.row.n)
+                    }
+                }
+            }.onSuccess { onDataChanged() }
+                .onFailure { Toast.makeText(context, "تعذر الحذف النهائي: ${it.message}", Toast.LENGTH_LONG).show() }
         }
     }
 
     fun emptyAll() {
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { Store.clearTrash(context) }
-            }.onSuccess {
-                onDataChanged()
-            }.onFailure {
-                Toast.makeText(context, "تعذر إفراغ السلة: ${it.message}", Toast.LENGTH_LONG).show()
-            }
+            runCatching { withContext(Dispatchers.IO) { Store.clearTrash(context) } }
+                .onSuccess { onDataChanged() }
+                .onFailure { Toast.makeText(context, "تعذر إفراغ السلة: ${it.message}", Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -106,21 +125,17 @@ fun TrashScreen(
                 modifier = Modifier
                     .semantics { contentDescription = "رجوع" }
                     .testTag("trash_back_button")
-            ) {
-                Glyph(IconPaths.Back, color = p.ink)
-            }
+            ) { Glyph(IconPaths.Back, color = p.ink) }
             Text("سلة المحذوفات", style = AppType.Title, color = p.ink, modifier = Modifier.weight(1f))
-            if (trashed.isNotEmpty()) {
+            if (totalCount > 0) {
                 TextButton(
                     onClick = { confirmEmpty = true },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("empty_trash_button")
-                ) {
-                    Text("إفراغ", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.red)
-                }
+                ) { Text("إفراغ", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.red) }
             }
         }
 
-        if (trashed.isEmpty()) {
+        if (totalCount == 0) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -134,11 +149,7 @@ fun TrashScreen(
                 ) {
                     Glyph(IconPaths.EmptyBox, size = 36.dp, color = p.sub)
                     Text("سلة المحذوفات فارغة", style = AppType.Section, color = p.ink)
-                    Text(
-                        "أي سجل تحذفه يظهر هنا لتتمكن من استعادته قبل الحذف النهائي.",
-                        style = AppType.Body,
-                        color = p.sub
-                    )
+                    Text("أي سجل أو عنصر تحذفه يظهر هنا لتتمكن من استعادته قبل الحذف النهائي.", style = AppType.Body, color = p.sub)
                 }
             }
         } else {
@@ -147,67 +158,59 @@ fun TrashScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 16.dp)
             ) {
-                items(trashed, key = { it.n }) { row ->
-                    val work = row.type == "work"
-                    val label = if (!work) "كريدي" else if (row.remote) "عمل عن بعد" else "عمل بالمحل"
-                    val amountText = if (work) "+${Money.formatNum(pay(row))} $currency" else "−${Money.formatNum(row.cents)} $currency"
-                    val dateText = runCatching { LocalDate.parse(row.date).format(day) }.getOrDefault(row.date)
-                    val deletedDate = runCatching {
-                        Instant.ofEpochMilli(row.deletedAt).atZone(ZoneId.systemDefault()).toLocalDate().format(fullDay)
-                    }.getOrDefault("")
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = p.card,
-                        border = BorderStroke(1.dp, p.line)
-                    ) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(label, style = AppType.Section, color = p.ink, modifier = Modifier.weight(1f))
-                                Text(ltr(amountText), style = AppType.Numeral, color = if (work) p.money else p.red)
-                            }
-                            Text(
-                                buildString {
-                                    append(dateText)
-                                    if (work && row.startTime.isNotEmpty() && row.endTime.isNotEmpty()) {
-                                        append(" · ")
-                                        append(ltr("${row.startTime}–${row.endTime}"))
-                                    }
-                                    if (row.note.isNotBlank()) {
-                                        append(" · ")
-                                        append(row.note)
-                                    }
-                                },
-                                style = AppType.Label,
-                                color = p.sub
-                            )
-                            if (deletedDate.isNotEmpty()) {
-                                Text("حُذف في ${ltr(deletedDate)}", style = AppType.Label.tabular(), color = p.sub)
-                            }
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Tap(
-                                    onClick = { restore(row) },
-                                    color = p.green,
-                                    ink = p.onGreen,
-                                    modifier = Modifier.weight(1f).testTag("restore_record_${row.n}")
-                                ) {
-                                    Glyph(IconPaths.Restore, size = 16.dp, color = p.onGreen)
-                                    Text("استعادة", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                if (trashedRecords.isNotEmpty()) {
+                    item {
+                        Text("السجلات المحذوفة (${trashedRecords.size})", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)
+                    }
+                    items(trashedRecords, key = { "rec_${it.n}" }) { row ->
+                        val work = row.type == "work"
+                        val label = if (!work) "كريدي" else if (row.remote) "عمل عن بعد" else "عمل بالمحل"
+                        val amountText = if (work) "+${Money.formatNum(pay(row))} $currency" else "−${Money.formatNum(row.cents)} $currency"
+                        val dateText = runCatching { LocalDate.parse(row.date).format(day) }.getOrDefault(row.date)
+                        val deletedDate = formatMillisDate(row.deletedAt)
+                        TrashItemCard(
+                            title = label,
+                            amount = ltr(amountText),
+                            amountColor = if (work) p.money else p.red,
+                            subtitle = buildString {
+                                append(dateText)
+                                if (work && row.startTime.isNotEmpty() && row.endTime.isNotEmpty()) {
+                                    append(" · ")
+                                    append(ltr("${row.startTime}–${row.endTime}"))
                                 }
-                                Tap(
-                                    onClick = { deleteTarget = row },
-                                    color = p.card,
-                                    ink = p.red,
-                                    modifier = Modifier.weight(1f).testTag("delete_forever_${row.n}")
-                                ) {
-                                    Glyph(IconPaths.Trash, size = 16.dp, color = p.red)
-                                    Text("حذف نهائي", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
-                                }
-                            }
-                        }
+                                if (row.note.isNotBlank()) append(" · ${row.note}")
+                            },
+                            deletedDate = deletedDate,
+                            restoreTag = "restore_record_${row.n}",
+                            deleteTag = "delete_forever_${row.n}",
+                            onRestore = { restoreRecord(row) },
+                            onDelete = { deleteTarget = TrashDeleteTarget.Record(row) }
+                        )
+                    }
+                }
+
+                if (trashedJobs.isNotEmpty()) {
+                    item {
+                        Text("العناصر المحذوفة (${trashedJobs.size})", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)
+                    }
+                    items(trashedJobs, key = { "job_${it.n}" }) { row ->
+                        val dateText = runCatching { LocalDate.parse(row.date).format(day) }.getOrDefault(row.date)
+                        TrashItemCard(
+                            title = Jobs.isoName(row.dev.ifBlank { row.pr }),
+                            amount = Money.format(row.cents, currency),
+                            amountColor = p.ink,
+                            subtitle = buildString {
+                                append(dateText)
+                                if (row.dev.isNotBlank() && row.pr.isNotBlank()) append(" · ${Jobs.isoName(row.pr)}")
+                                if (row.remote) append(" · عن بعد")
+                                if (row.ab != 0L) append(" · يعود لدفعته المؤرشفة")
+                            },
+                            deletedDate = formatMillisDate(row.deletedAt),
+                            restoreTag = "restore_job_${row.n}",
+                            deleteTag = "delete_job_forever_${row.n}",
+                            onRestore = { restoreJob(row) },
+                            onDelete = { deleteTarget = TrashDeleteTarget.Job(row) }
+                        )
                     }
                 }
             }
@@ -215,13 +218,14 @@ fun TrashScreen(
     }
 
     deleteTarget?.let { target ->
+        val kindName = if (target is TrashDeleteTarget.Record) "هذا السجل" else "هذا العنصر"
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = p.card,
             titleContentColor = p.ink,
             textContentColor = p.ink,
             title = { Text("حذف نهائي؟", style = AppType.Section) },
-            text = { Text("سيُحذف هذا السجل نهائياً ولن يمكن التراجع عن ذلك.", style = AppType.Body) },
+            text = { Text("سيُحذف $kindName نهائياً ولن يمكن التراجع عن ذلك.", style = AppType.Body) },
             confirmButton = {
                 TextButton(
                     onClick = { deleteForever(target); deleteTarget = null },
@@ -241,7 +245,12 @@ fun TrashScreen(
             titleContentColor = p.ink,
             textContentColor = p.ink,
             title = { Text("إفراغ سلة المحذوفات؟", style = AppType.Section) },
-            text = { Text("سيُحذف ${trashed.size} سجل نهائياً ولن يمكن استعادتها.", style = AppType.Body) },
+            text = {
+                Text(
+                    "سيُحذف ${trashedRecords.size} سجل و${trashedJobs.size} عنصر نهائياً ولن يمكن استعادتها.",
+                    style = AppType.Body
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = { emptyAll(); confirmEmpty = false },
@@ -252,5 +261,61 @@ fun TrashScreen(
                 TextButton(onClick = { confirmEmpty = false }) { Text("إلغاء", color = p.sub) }
             }
         )
+    }
+}
+
+private fun formatMillisDate(ms: Long): String = runCatching {
+    Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate().format(fullDay)
+}.getOrDefault("")
+
+@Composable
+private fun TrashItemCard(
+    title: String,
+    amount: String,
+    amountColor: androidx.compose.ui.graphics.Color,
+    subtitle: String,
+    deletedDate: String,
+    restoreTag: String,
+    deleteTag: String,
+    onRestore: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val p = LocalPalette.current
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = p.card,
+        border = BorderStroke(1.dp, p.line)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = AppType.Section, color = p.ink, modifier = Modifier.weight(1f))
+                Text(amount, style = AppType.Numeral, color = amountColor)
+            }
+            Text(subtitle, style = AppType.Label, color = p.sub)
+            if (deletedDate.isNotEmpty()) {
+                Text("حُذف في ${ltr(deletedDate)}", style = AppType.Label.tabular(), color = p.sub)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tap(
+                    onClick = onRestore,
+                    color = p.green,
+                    ink = p.onGreen,
+                    modifier = Modifier.weight(1f).testTag(restoreTag)
+                ) {
+                    Glyph(IconPaths.Restore, size = 16.dp, color = p.onGreen)
+                    Text("استعادة", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                }
+                Tap(
+                    onClick = onDelete,
+                    color = p.card,
+                    ink = p.red,
+                    modifier = Modifier.weight(1f).testTag(deleteTag)
+                ) {
+                    Glyph(IconPaths.Trash, size = 16.dp, color = p.red)
+                    Text("حذف نهائي", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+        }
     }
 }

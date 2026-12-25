@@ -30,6 +30,7 @@ fun SettingsScreen(
     appPrefs: AppPrefs,
     data: Snapshot?,
     onDataChanged: () -> Unit,
+    onTags: () -> Unit,
     onTrash: () -> Unit,
     onImport: () -> Unit,
     onDiagnostics: () -> Unit,
@@ -40,7 +41,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val currentCurrency = data?.currency ?: "DH"
     val currentRate = data?.defaultRate ?: 10
-    val trashCount = data?.records?.count { it.deletedAt > 0 } ?: 0
+    val trashCount = (data?.records?.count { it.deletedAt > 0 } ?: 0) + (data?.jobs?.count { it.deletedAt > 0 } ?: 0)
 
     var showCurrencyDialog by remember { mutableStateOf(false) }
     var currencyDraft by remember(currentCurrency) { mutableStateOf(currentCurrency) }
@@ -243,9 +244,18 @@ fun SettingsScreen(
 
         SettingsCard("البيانات والأدوات") {
             SettingsRow(
+                icon = IconPaths.Edit,
+                title = "الأجهزة والمشاكل",
+                subtitle = "إعادة تسمية الوسوم أو دمجها وإدارة الاقتراحات",
+                badge = null,
+                tag = "open_tags_button",
+                onClick = onTags
+            )
+            HorizontalDivider(color = p.line)
+            SettingsRow(
                 icon = IconPaths.Trash,
                 title = "سلة المحذوفات",
-                subtitle = if (trashCount > 0) "$trashCount سجل في السلة" else "السلة فارغة",
+                subtitle = if (trashCount > 0) "$trashCount عنصر أو سجل في السلة" else "السلة فارغة",
                 badge = if (trashCount > 0) trashCount.toString() else null,
                 tag = "open_trash_button",
                 onClick = onTrash
