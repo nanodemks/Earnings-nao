@@ -1,5 +1,6 @@
 package az.pdr.earning
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 @Composable
 fun SettingsScreen(
@@ -259,6 +261,37 @@ fun SettingsScreen(
                 badge = if (trashCount > 0) trashCount.toString() else null,
                 tag = "open_trash_button",
                 onClick = onTrash
+            )
+            HorizontalDivider(color = p.line)
+            SettingsRow(
+                icon = IconPaths.FileDoc,
+                title = "تصدير كل البيانات (CSV)",
+                subtitle = "السجلات والدفعات والعناصر في ملف واحد متوافق مع Excel",
+                badge = null,
+                tag = "export_csv_button",
+                onClick = {
+                    val snapshot = data
+                    if (!ShareFormatter.hasCsvContent(snapshot) || snapshot == null) {
+                        Toast.makeText(context, "لا توجد بيانات للتصدير", Toast.LENGTH_SHORT).show()
+                    } else {
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    val csv = ShareFormatter.buildCsv(snapshot)
+                                    PdfExporter.writeCsvFile(context, csv, "earnings-${LocalDate.now()}.csv")
+                                }
+                            }.onSuccess { file ->
+                                runCatching {
+                                    PdfExporter.shareFile(context, file, "text/csv", "تصدير CSV")
+                                }.onFailure {
+                                    Toast.makeText(context, "تعذر فتح مشاركة الملف", Toast.LENGTH_SHORT).show()
+                                }
+                            }.onFailure {
+                                Toast.makeText(context, "تعذر التصدير: ${it.message}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
             )
             HorizontalDivider(color = p.line)
             SettingsRow(

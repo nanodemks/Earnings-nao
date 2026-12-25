@@ -191,6 +191,9 @@ object IconPaths {
     const val EmptyBox = "M3 8l9-4 9 4-9 4-9-4zM3 8v8l9 4 9-4V8M12 12v8"
     const val ChevronStart = "M15 6l-6 6 6 6"
     const val Home = "M3 11l9-7 9 7M5 10v10h14V10M10 20v-5h4v5"
+    const val Share = "M18 5a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM6 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM18 13a3 3 0 1 0 0 6a3 3 0 0 0 0-6zM8.6 10.6l6.8-3.2M8.6 13.4l6.8 3.2"
+    const val Copy = "M9 9h10v10H9zM5 15H4V4h11v1"
+    const val FileDoc = "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5"
 }
 
 @Composable

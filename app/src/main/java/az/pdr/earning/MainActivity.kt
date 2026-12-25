@@ -134,6 +134,7 @@ class MainActivity : ComponentActivity() {
                         BackHandler { route = AppRoute.HOME }
                         SummaryScreen(
                             data = data,
+                            appPrefs = appPrefs,
                             onSettings = { route = AppRoute.SETTINGS },
                             onSelectTab = selectTab
                         )

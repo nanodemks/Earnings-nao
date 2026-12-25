@@ -61,6 +61,7 @@ fun ArchiveScreen(
     var editingPay by remember { mutableStateOf<PayRow?>(null) }
     var editingJob by remember { mutableStateOf<JobRow?>(null) }
     var showPaySheet by remember { mutableStateOf(false) }
+    var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
     var confirmUndo by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
@@ -94,6 +95,36 @@ fun ArchiveScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("الأرشيف", Modifier.weight(1f), style = AppType.Title, color = p.ink)
+                    if (ordered.isNotEmpty()) {
+                        Surface(
+                            onClick = {
+                                shareRequest = ShareRequest(
+                                    scope = ShareScope.ALL_BATCHES,
+                                    title = "كشف الدفعات",
+                                    subtitle = "عدد الدفعات: ${ltr("${ordered.size}")}",
+                                    currency = currency,
+                                    records = emptyList(),
+                                    jobs = emptyList(),
+                                    liveOldIds = liveOldIds,
+                                    allBatches = ordered,
+                                    allPaysByBatch = paysByBatch,
+                                    allRecordsByBatch = recordsByBatch,
+                                    allJobsByBatch = jobsByBatch,
+                                    fileName = "work-batches-${LocalDate.now()}.pdf"
+                                )
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "مشاركة كل الدفعات" }
+                                .testTag("archive_share_all_button"),
+                            shape = CircleShape,
+                            color = p.card,
+                            contentColor = p.ink,
+                            border = BorderStroke(1.dp, p.edge)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) { Glyph(IconPaths.Share) }
+                        }
+                    }
                     Surface(
                         onClick = onSettings,
                         modifier = Modifier
@@ -190,7 +221,22 @@ fun ArchiveScreen(
                             editingPay = pay
                             showPaySheet = true
                         },
-                        onEditJob = { job -> editingJob = job }
+                        onEditJob = { job -> editingJob = job },
+                        onShareBatch = {
+                            shareRequest = ShareRequest(
+                                scope = ShareScope.BATCH,
+                                title = "كشف دفعة",
+                                subtitle = "استلام: ${batch.paidAt}",
+                                currency = currency,
+                                records = records,
+                                jobs = jobs,
+                                liveOldIds = liveOldIds,
+                                batch = batch,
+                                batchKind = kind,
+                                batchSubPays = subPays,
+                                fileName = "work-batch-${batch.paidAt}.pdf"
+                            )
+                        }
                     )
                 }
 
@@ -247,6 +293,14 @@ fun ArchiveScreen(
             edit = editingJob,
             onClose = { editingJob = null },
             onChanged = onDataChanged
+        )
+    }
+
+    shareRequest?.let { req ->
+        ShareSheet(
+            request = req,
+            appPrefs = appPrefs,
+            onClose = { shareRequest = null }
         )
     }
 
@@ -313,7 +367,8 @@ private fun BatchStatementCard(
     onToggle: () -> Unit,
     onAddSubPay: () -> Unit,
     onEditSubPay: (PayRow) -> Unit,
-    onEditJob: (JobRow) -> Unit
+    onEditJob: (JobRow) -> Unit,
+    onShareBatch: () -> Unit
 ) {
     val p = LocalPalette.current
     val dates = remember(records) { records.map { it.date }.filter { it.isNotBlank() }.sorted() }
@@ -440,13 +495,25 @@ private fun BatchStatementCard(
                         StatementRow(remLabel, Money.formatSigned(batch.remain, currency), p.ink, bold = true)
                     }
 
-                    Tap(
-                        onClick = onAddSubPay,
-                        color = p.card,
-                        modifier = Modifier.fillMaxWidth().testTag("add_subpay_${batch.id}")
-                    ) {
-                        Glyph(IconPaths.Plus, size = 16.dp, color = p.ink)
-                        Text("إضافة دفعة مستلمة", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Tap(
+                            onClick = onAddSubPay,
+                            color = p.card,
+                            modifier = Modifier.weight(1f).testTag("add_subpay_${batch.id}")
+                        ) {
+                            Glyph(IconPaths.Plus, size = 16.dp, color = p.ink)
+                            Text("إضافة دفعة مستلمة", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                        }
+                        Tap(
+                            onClick = onShareBatch,
+                            color = p.card,
+                            modifier = Modifier
+                                .semantics { contentDescription = "مشاركة كشف الدفعة" }
+                                .testTag("share_batch_${batch.id}")
+                        ) {
+                            Glyph(IconPaths.Share, size = 16.dp, color = p.ink)
+                            Text("مشاركة", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                        }
                     }
 
                     if (records.isNotEmpty()) {

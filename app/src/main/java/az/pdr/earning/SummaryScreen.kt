@@ -1,6 +1,7 @@
 package az.pdr.earning
 
 import android.app.DatePickerDialog
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -26,6 +27,7 @@ import java.util.Locale
 @Composable
 fun SummaryScreen(
     data: Snapshot?,
+    appPrefs: AppPrefs,
     onSettings: () -> Unit,
     onSelectTab: (NavTab) -> Unit
 ) {
@@ -35,12 +37,14 @@ fun SummaryScreen(
     val currency = data?.currency ?: "DH"
     val allRecords = remember(data) { data?.records.orEmpty() }
     val allJobs = remember(data) { data?.jobs.orEmpty() }
+    val liveOldIds = remember(allRecords) { Jobs.liveRecordOldIds(allRecords) }
     val liveSummary = remember(data) { data?.let(Backup::summarize) }
 
     var mode by remember { mutableStateOf(SummaryMode.CURRENT) }
     var subTab by remember { mutableStateOf(SummarySubTab.WORK) }
     var balanceRange by remember { mutableStateOf(BalanceRange.CURRENT) }
     var breakdownKind by remember { mutableStateOf(ItemsBreakdownKind.PROBLEM) }
+    var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
 
     val initialRange = remember(allRecords, today) {
         Analytics.defaultRangeFor(SummaryMode.CURRENT, allRecords, today)
@@ -120,6 +124,41 @@ fun SummaryScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("الملخص", Modifier.weight(1f), style = AppType.Title, color = p.ink)
+                    Surface(
+                        onClick = {
+                            if (filteredRecords.isEmpty() && filteredJobs.isEmpty()) {
+                                Toast.makeText(context, "لا توجد سجلات في هذه الفترة", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val sub = when {
+                                    mode == SummaryMode.ALL -> "كل الفترات"
+                                    fromDate != null && toDate != null -> "من ${fromDate!!.format(day)} إلى ${toDate!!.format(day)}"
+                                    fromDate != null -> "من ${fromDate!!.format(day)}"
+                                    toDate != null -> "حتى ${toDate!!.format(day)}"
+                                    else -> mode.label
+                                }
+                                shareRequest = ShareRequest(
+                                    scope = ShareScope.SUMMARY,
+                                    title = "ملخص العمل",
+                                    subtitle = sub,
+                                    currency = currency,
+                                    records = filteredRecords,
+                                    jobs = filteredJobs,
+                                    liveOldIds = liveOldIds,
+                                    fileName = "work-summary-${LocalDate.now()}.pdf"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = "مشاركة الملخص" }
+                            .testTag("summary_share_button"),
+                        shape = CircleShape,
+                        color = p.card,
+                        contentColor = p.ink,
+                        border = BorderStroke(1.dp, p.edge)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) { Glyph(IconPaths.Share) }
+                    }
                     Surface(
                         onClick = onSettings,
                         modifier = Modifier
@@ -243,6 +282,14 @@ fun SummaryScreen(
                 }
             }
         }
+    }
+
+    shareRequest?.let { req ->
+        ShareSheet(
+            request = req,
+            appPrefs = appPrefs,
+            onClose = { shareRequest = null }
+        )
     }
 }
 

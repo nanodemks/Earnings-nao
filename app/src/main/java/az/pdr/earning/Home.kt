@@ -1,5 +1,6 @@
 package az.pdr.earning
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +59,7 @@ fun Home(
     onSelectTab: (NavTab) -> Unit
 ) {
     val p = LocalPalette.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var adding by remember { mutableStateOf(false) }
@@ -65,6 +68,7 @@ fun Home(
     var editingJob by remember { mutableStateOf<JobRow?>(null) }
     var convertingRemote by remember { mutableStateOf(false) }
     var paying by remember { mutableStateOf(false) }
+    var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(RecordFilter.ALL) }
@@ -172,6 +176,37 @@ fun Home(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Glyph(if (showSearch) IconPaths.Close else IconPaths.Search)
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                if (allCurrentRecords.isEmpty() && allCurrentJobs.isEmpty()) {
+                                    Toast.makeText(context, "لا توجد سجلات في الفترة الحالية", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    shareRequest = ShareRequest(
+                                        scope = ShareScope.CURRENT,
+                                        title = "الفترة الحالية (غير مدفوعة)",
+                                        subtitle = "سجلات الفترة الحالية",
+                                        currency = data.currency,
+                                        records = allCurrentRecords,
+                                        jobs = allCurrentJobs,
+                                        liveOldIds = liveOldIds,
+                                        carryCents = data.carry,
+                                        fileName = "work-current-${LocalDate.now()}.pdf"
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "مشاركة الفترة الحالية" }
+                                .testTag("home_share_button"),
+                            shape = CircleShape,
+                            color = p.card,
+                            contentColor = p.ink,
+                            border = BorderStroke(1.dp, p.edge)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Glyph(IconPaths.Share)
                             }
                         }
                     }
@@ -369,6 +404,14 @@ fun Home(
                 convertingRemote = false
                 onDataChanged()
             }
+        )
+    }
+
+    shareRequest?.let { req ->
+        ShareSheet(
+            request = req,
+            appPrefs = appPrefs,
+            onClose = { shareRequest = null }
         )
     }
 }
