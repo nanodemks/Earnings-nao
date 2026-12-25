@@ -43,6 +43,8 @@ private enum class RecordFilter(val label: String) {
     CREDIT("كريدي")
 }
 
+internal enum class NavTab { TODAY, CALENDAR, SUMMARY, ARCHIVE }
+
 @Composable
 fun Home(
     data: Snapshot?,
@@ -51,13 +53,15 @@ fun Home(
     shifts: ShiftState,
     onDataChanged: () -> Unit,
     onSettings: () -> Unit,
-    onImport: () -> Unit
+    onImport: () -> Unit,
+    onOpenArchive: () -> Unit
 ) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
 
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RecordRow?>(null) }
+    var paying by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(RecordFilter.ALL) }
@@ -107,7 +111,10 @@ fun Home(
             Dock(
                 shifts = shifts,
                 alertHours = appPrefs.alertHours,
-                onAdd = { adding = true }
+                onAdd = { adding = true },
+                onSelectTab = { tab ->
+                    if (tab == NavTab.ARCHIVE) onOpenArchive()
+                }
             )
         }
     ) { insets ->
@@ -233,7 +240,13 @@ fun Home(
                     )
                 }
             } else if (summary != null) {
-                item { Due(summary) }
+                item {
+                    Due(
+                        s = summary,
+                        canPay = allCurrentRecords.isNotEmpty() || kotlin.math.abs(summary.due) > 0L,
+                        onPay = { paying = true }
+                    )
+                }
 
                 if (days.isEmpty()) {
                     item {
@@ -289,6 +302,18 @@ fun Home(
             onChanged = onDataChanged
         )
     }
+
+    if (paying && data != null) {
+        ReceivePaymentSheet(
+            data = data,
+            onClose = { paying = false },
+            onCompleted = {
+                paying = false
+                onDataChanged()
+                onOpenArchive()
+            }
+        )
+    }
 }
 
 @Composable
@@ -323,34 +348,28 @@ private fun EmptyStateCard(
 }
 
 @Composable
-private fun Due(s: Summary) {
+private fun Due(s: Summary, canPay: Boolean, onPay: () -> Unit) {
     val p = LocalPalette.current
     Panel {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(p.green, CircleShape))
                 Text("المستحق الآن", Modifier.weight(1f).padding(start = 8.dp), style = AppType.Label, color = p.sub)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = p.disabledBg,
-                    contentColor = p.disabledInk,
-                    border = BorderStroke(1.dp, p.line),
+                Tap(
+                    onClick = onPay,
+                    color = p.card,
+                    ink = p.ink,
+                    enabled = canPay,
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = "استلمت الدفعة، متاح في مرحلة لاحقة" }
-                        .testTag("payment_received_disabled")
+                        .semantics { contentDescription = "استلمت الدفعة" }
+                        .testTag("payment_received_button")
                 ) {
-                    Row(
-                        Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Glyph(IconPaths.Check, size = 15.dp, color = p.disabledInk)
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("استلمت الدفعة", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.disabledInk)
-                            Text("قريباً", style = AppType.Label.copy(fontSize = 10.sp), color = p.disabledInk)
-                        }
-                    }
+                    Glyph(IconPaths.Check, size = 15.dp, color = if (canPay) p.money else p.disabledInk)
+                    Text(
+                        "استلمت الدفعة",
+                        style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                        color = if (canPay) p.ink else p.disabledInk
+                    )
                 }
             }
             Text(
@@ -528,7 +547,12 @@ private fun Entry(
 }
 
 @Composable
-private fun Dock(shifts: ShiftState, alertHours: Int, onAdd: () -> Unit) {
+private fun Dock(
+    shifts: ShiftState,
+    alertHours: Int,
+    onAdd: () -> Unit,
+    onSelectTab: (NavTab) -> Unit
+) {
     val p = LocalPalette.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(shifts.shift) {
@@ -597,47 +621,56 @@ private fun Dock(shifts: ShiftState, alertHours: Int, onAdd: () -> Unit) {
                 }
             }
         }
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = p.card,
-            contentColor = p.ink,
-            border = BorderStroke(1.dp, p.edge),
-            shadowElevation = 6.dp
-        ) {
-            Row(Modifier.padding(4.dp)) {
-                listOf(
-                    Triple("اليوم", IconPaths.Today, true),
-                    Triple("التقويم", IconPaths.Calendar, false),
-                    Triple("الملخص", IconPaths.Chart, false),
-                    Triple("الأرشيف", IconPaths.Archive, false)
-                ).forEach { (title, icon, active) ->
-                    Surface(
-                        onClick = {},
-                        enabled = active,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 52.dp)
-                            .semantics {
-                                contentDescription = if (active) title else "$title، متاح في مرحلة لاحقة"
-                            },
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (active) p.chip else Color.Transparent,
-                        contentColor = if (active) p.ink else p.disabledInk
+        BottomNavBar(activeTab = NavTab.TODAY, onSelect = onSelectTab)
+    }
+}
+
+@Composable
+internal fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
+    val p = LocalPalette.current
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = p.card,
+        contentColor = p.ink,
+        border = BorderStroke(1.dp, p.edge),
+        shadowElevation = 6.dp
+    ) {
+        Row(Modifier.padding(4.dp)) {
+            listOf(
+                Triple(NavTab.TODAY, "اليوم" to IconPaths.Today, true),
+                Triple(NavTab.CALENDAR, "التقويم" to IconPaths.Calendar, false),
+                Triple(NavTab.SUMMARY, "الملخص" to IconPaths.Chart, false),
+                Triple(NavTab.ARCHIVE, "الأرشيف" to IconPaths.Archive, true)
+            ).forEach { (tab, pair, enabled) ->
+                val (title, icon) = pair
+                val active = tab == activeTab
+                Surface(
+                    onClick = { if (enabled && !active) onSelect(tab) },
+                    enabled = enabled,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .semantics {
+                            contentDescription = if (enabled) title else "$title، متاح في مرحلة لاحقة"
+                        }
+                        .testTag("nav_${tab.name.lowercase(Locale.US)}"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (active) p.chip else Color.Transparent,
+                    contentColor = if (!enabled) p.disabledInk else p.ink
+                ) {
+                    Column(
+                        Modifier.padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        Column(
-                            Modifier.padding(vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Glyph(icon, size = 19.dp, color = if (active) p.ink else p.disabledInk)
-                            Text(
-                                title,
-                                style = AppType.Label.copy(fontWeight = FontWeight.Bold),
-                                color = if (active) p.ink else p.disabledInk
-                            )
-                            if (!active) {
-                                Text("قريباً", style = AppType.Label.copy(fontSize = 10.sp), color = p.disabledInk)
-                            }
+                        Glyph(icon, size = 19.dp, color = if (!enabled) p.disabledInk else p.ink)
+                        Text(
+                            title,
+                            style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                            color = if (!enabled) p.disabledInk else p.ink
+                        )
+                        if (!enabled) {
+                            Text("قريباً", style = AppType.Label.copy(fontSize = 10.sp), color = p.disabledInk)
                         }
                     }
                 }

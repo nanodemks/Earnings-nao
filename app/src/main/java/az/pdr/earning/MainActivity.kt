@@ -36,7 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 
-private enum class AppRoute { HOME, SETTINGS, TRASH, IMPORT, DIAGNOSTICS }
+private enum class AppRoute { HOME, ARCHIVE, SETTINGS, TRASH, IMPORT, DIAGNOSTICS }
 
 data class ProbeScreen(
     val print: Print? = null,
@@ -105,8 +105,19 @@ class MainActivity : ComponentActivity() {
                         shifts = shifts,
                         onDataChanged = { version++ },
                         onSettings = { route = AppRoute.SETTINGS },
-                        onImport = { route = AppRoute.IMPORT }
+                        onImport = { route = AppRoute.IMPORT },
+                        onOpenArchive = { route = AppRoute.ARCHIVE }
                     )
+
+                    AppRoute.ARCHIVE -> {
+                        BackHandler { route = AppRoute.HOME }
+                        ArchiveScreen(
+                            data = data,
+                            onDataChanged = { version++ },
+                            onSettings = { route = AppRoute.SETTINGS },
+                            onOpenHome = { route = AppRoute.HOME }
+                        )
+                    }
 
                     AppRoute.SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
                         SettingsScreen(

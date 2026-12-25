@@ -86,6 +86,16 @@ abstract class StoreDao {
     @Query("UPDATE records SET deletedAt = 0 WHERE n = :n") abstract suspend fun restoreRecord(n: Long)
     @Query("DELETE FROM records WHERE deletedAt > 0") abstract suspend fun clearTrash()
 
+    @Insert abstract suspend fun addPayment(row: PaymentRow): Long
+    @Update abstract suspend fun updatePayment(row: PaymentRow)
+    @Query("DELETE FROM payments WHERE n = :n") abstract suspend fun removePayment(n: Long)
+    @Insert abstract suspend fun addPay(row: PayRow): Long
+    @Query("DELETE FROM pays WHERE batch = :batch") abstract suspend fun removePaysForBatch(batch: Long)
+    @Query("UPDATE records SET batch = :batch WHERE batch = 0 AND deletedAt = 0") abstract suspend fun moveCurrentRecordsToBatch(batch: Long)
+    @Query("UPDATE records SET batch = 0 WHERE batch = :batch") abstract suspend fun restoreRecordsFromBatch(batch: Long)
+    @Query("UPDATE jobs SET batch = :batch WHERE n = :n") abstract suspend fun moveJobToBatch(n: Long, batch: Long)
+    @Query("UPDATE jobs SET batch = 0 WHERE batch = :batch") abstract suspend fun restoreJobsFromBatch(batch: Long)
+
     @Transaction
     open suspend fun replace(s: Snapshot) {
         clearRecords()
@@ -104,6 +114,79 @@ abstract class StoreDao {
     open suspend fun setHeader(header: String) {
         clearMeta()
         addMeta(MetaRow(header))
+    }
+
+    @Transaction
+    open suspend fun closeBatch(paidAt: String, receivedCents: Long, note: String, nowId: Long): Long {
+        val rawHeader = header() ?: "{}"
+        val (_, carry) = Backup.headerValues(rawHeader)
+        val allRecords = records()
+        val allJobs = jobs()
+        val existingPayments = payments()
+        val currentRecords = allRecords.filter { it.batch == 0L && it.deletedAt == 0L }
+        val due = Money.dueCents(carry, currentRecords)
+        val remain = due - receivedCents
+        val batchId = maxOf(nowId, (existingPayments.maxOfOrNull { it.id } ?: 0L) + 1L)
+        val migration = Batches.planJobMigration(allJobs, allRecords)
+
+        addPayment(
+            PaymentRow(
+                id = batchId,
+                paidAt = paidAt,
+                due = due,
+                received = receivedCents,
+                carryIn = carry,
+                remain = remain,
+                adj = 0L
+            )
+        )
+        addPay(PayRow(batch = batchId, oldId = batchId, date = paidAt, cents = receivedCents, note = note.trim()))
+        moveCurrentRecordsToBatch(batchId)
+        migration.movedJobIds.forEach { jobN -> moveJobToBatch(jobN, batchId) }
+
+        val updatedHeader = runCatching { JSONObject(rawHeader) }.getOrDefault(JSONObject())
+            .apply { put("carry", Batches.centsToHeaderDouble(remain)) }
+            .toString()
+        setHeader(updatedHeader)
+        return batchId
+    }
+
+    @Transaction
+    open suspend fun updateBatchPays(batchId: Long, nextPays: List<PayRow>) {
+        val rawHeader = header() ?: "{}"
+        val (_, carry) = Backup.headerValues(rawHeader)
+        val ordered = Batches.sortPayments(payments())
+        val update = Batches.reconcileSubPays(ordered, batchId, nextPays, carry) ?: return
+
+        removePaysForBatch(batchId)
+        addPays(Batches.sortSubPays(nextPays).map { it.copy(batch = batchId, n = 0L) })
+        updatePayment(update.updatedPayment)
+        if (update.deltaCents != 0L) {
+            update.nextPayments.forEach { updatePayment(it) }
+            val updatedHeader = runCatching { JSONObject(rawHeader) }.getOrDefault(JSONObject())
+                .apply { put("carry", Batches.centsToHeaderDouble(update.newCarryCents)) }
+                .toString()
+            setHeader(updatedHeader)
+        }
+    }
+
+    @Transaction
+    open suspend fun undoLastBatch(): Boolean {
+        val ordered = Batches.sortPayments(payments())
+        val last = ordered.lastOrNull() ?: return false
+        val rawHeader = header() ?: "{}"
+
+        restoreRecordsFromBatch(last.id)
+        restoreJobsFromBatch(last.id)
+        removePaysForBatch(last.id)
+        removePayment(last.n)
+
+        val restoredCarry = Batches.undoCarryCents(last)
+        val updatedHeader = runCatching { JSONObject(rawHeader) }.getOrDefault(JSONObject())
+            .apply { put("carry", Batches.centsToHeaderDouble(restoredCarry)) }
+            .toString()
+        setHeader(updatedHeader)
+        return true
     }
 }
 
@@ -149,6 +232,14 @@ object Store {
         obj.mutate()
         dao.setHeader(obj.toString())
     }
+
+    suspend fun closeBatch(c: Context, paidAt: String, receivedCents: Long, note: String): Long =
+        dao(c).closeBatch(paidAt, receivedCents, note, System.currentTimeMillis())
+
+    suspend fun updateBatchPays(c: Context, batchId: Long, nextPays: List<PayRow>) =
+        dao(c).updateBatchPays(batchId, nextPays)
+
+    suspend fun undoLastBatch(c: Context): Boolean = dao(c).undoLastBatch()
 
     suspend fun restore(c: Context, n: Long) = dao(c).restoreRecord(n)
 
