@@ -190,6 +190,7 @@ object IconPaths {
     const val Bell = "M6 16v-5a6 6 0 1 1 12 0v5l2 2H4l2-2zM10 20a2 2 0 0 0 4 0"
     const val EmptyBox = "M3 8l9-4 9 4-9 4-9-4zM3 8v8l9 4 9-4V8M12 12v8"
     const val ChevronStart = "M15 6l-6 6 6 6"
+    const val Home = "M3 11l9-7 9 7M5 10v10h14V10M10 20v-5h4v5"
 }
 
 @Composable

@@ -36,7 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 
-private enum class AppRoute { HOME, ARCHIVE, SETTINGS, TAGS, TRASH, IMPORT, DIAGNOSTICS }
+private enum class AppRoute { HOME, CALENDAR, SUMMARY, ARCHIVE, SETTINGS, TAGS, TRASH, IMPORT, DIAGNOSTICS }
 
 data class ProbeScreen(
     val print: Print? = null,
@@ -96,6 +96,15 @@ class MainActivity : ComponentActivity() {
                     }
             }
 
+            val selectTab: (NavTab) -> Unit = { tab ->
+                route = when (tab) {
+                    NavTab.TODAY -> AppRoute.HOME
+                    NavTab.CALENDAR -> AppRoute.CALENDAR
+                    NavTab.SUMMARY -> AppRoute.SUMMARY
+                    NavTab.ARCHIVE -> AppRoute.ARCHIVE
+                }
+            }
+
             AppTheme(themeMode = appPrefs.themeMode) {
                 when (route) {
                     AppRoute.HOME -> Home(
@@ -106,8 +115,29 @@ class MainActivity : ComponentActivity() {
                         onDataChanged = { version++ },
                         onSettings = { route = AppRoute.SETTINGS },
                         onImport = { route = AppRoute.IMPORT },
-                        onOpenArchive = { route = AppRoute.ARCHIVE }
+                        onSelectTab = selectTab
                     )
+
+                    AppRoute.CALENDAR -> {
+                        BackHandler { route = AppRoute.HOME }
+                        CalendarScreen(
+                            data = data,
+                            appPrefs = appPrefs,
+                            shifts = shifts,
+                            onDataChanged = { version++ },
+                            onSettings = { route = AppRoute.SETTINGS },
+                            onSelectTab = selectTab
+                        )
+                    }
+
+                    AppRoute.SUMMARY -> {
+                        BackHandler { route = AppRoute.HOME }
+                        SummaryScreen(
+                            data = data,
+                            onSettings = { route = AppRoute.SETTINGS },
+                            onSelectTab = selectTab
+                        )
+                    }
 
                     AppRoute.ARCHIVE -> {
                         BackHandler { route = AppRoute.HOME }
@@ -117,7 +147,8 @@ class MainActivity : ComponentActivity() {
                             shifts = shifts,
                             onDataChanged = { version++ },
                             onSettings = { route = AppRoute.SETTINGS },
-                            onOpenHome = { route = AppRoute.HOME }
+                            onOpenHome = { route = AppRoute.HOME },
+                            onSelectTab = selectTab
                         )
                     }
 

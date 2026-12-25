@@ -32,7 +32,8 @@ fun ArchiveScreen(
     shifts: ShiftState,
     onDataChanged: () -> Unit,
     onSettings: () -> Unit,
-    onOpenHome: () -> Unit
+    onOpenHome: () -> Unit,
+    onSelectTab: (NavTab) -> Unit
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
@@ -72,9 +73,7 @@ fun ArchiveScreen(
                     .navigationBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                BottomNavBar(activeTab = NavTab.ARCHIVE, onSelect = { tab ->
-                    if (tab == NavTab.TODAY) onOpenHome()
-                })
+                BottomNavBar(activeTab = NavTab.ARCHIVE, onSelect = onSelectTab)
             }
         }
     ) { insets ->

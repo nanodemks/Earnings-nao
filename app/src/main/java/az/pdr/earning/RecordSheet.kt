@@ -54,7 +54,9 @@ fun RecordSheet(
     rate: Int,
     scope: CoroutineScope,
     onClose: () -> Unit,
-    onChanged: () -> Unit
+    onChanged: () -> Unit,
+    initialDate: LocalDate? = null,
+    initialType: Int? = null
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
@@ -66,13 +68,22 @@ fun RecordSheet(
     var type by remember {
         mutableIntStateOf(
             if (shift != null) 1
-            else if (edit == null || edit.type != "work") 0
-            else if (edit.remote) 2
-            else 1
+            else if (edit != null) {
+                if (edit.type != "work") 0
+                else if (edit.remote) 2
+                else 1
+            } else initialType ?: 0
         )
     }
     var date by remember {
-        mutableStateOf(runCatching { LocalDate.parse(shift?.date ?: edit!!.date) }.getOrDefault(today))
+        mutableStateOf(
+            when {
+                shift != null -> runCatching { LocalDate.parse(shift.date) }.getOrDefault(today)
+                edit != null -> runCatching { LocalDate.parse(edit.date) }.getOrDefault(today)
+                initialDate != null -> initialDate
+                else -> today
+            }
+        )
     }
     var amount by remember {
         mutableStateOf(

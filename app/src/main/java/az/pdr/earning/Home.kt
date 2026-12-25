@@ -43,7 +43,7 @@ private enum class RecordFilter(val label: String) {
     CREDIT("كريدي")
 }
 
-internal enum class NavTab { TODAY, CALENDAR, SUMMARY, ARCHIVE }
+enum class NavTab { TODAY, CALENDAR, SUMMARY, ARCHIVE }
 
 @Composable
 fun Home(
@@ -54,7 +54,7 @@ fun Home(
     onDataChanged: () -> Unit,
     onSettings: () -> Unit,
     onImport: () -> Unit,
-    onOpenArchive: () -> Unit
+    onSelectTab: (NavTab) -> Unit
 ) {
     val p = LocalPalette.current
     val scope = rememberCoroutineScope()
@@ -131,9 +131,7 @@ fun Home(
                 alertHours = appPrefs.alertHours,
                 onAdd = { adding = true },
                 onAddJob = { addingJob = true },
-                onSelectTab = { tab ->
-                    if (tab == NavTab.ARCHIVE) onOpenArchive()
-                }
+                onSelectTab = onSelectTab
             )
         }
     ) { insets ->
@@ -343,7 +341,7 @@ fun Home(
             onCompleted = {
                 paying = false
                 onDataChanged()
-                onOpenArchive()
+                onSelectTab(NavTab.ARCHIVE)
             }
         )
     }
@@ -769,41 +767,34 @@ internal fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
     ) {
         Row(Modifier.padding(4.dp)) {
             listOf(
-                Triple(NavTab.TODAY, "اليوم" to IconPaths.Today, true),
-                Triple(NavTab.CALENDAR, "التقويم" to IconPaths.Calendar, false),
-                Triple(NavTab.SUMMARY, "الملخص" to IconPaths.Chart, false),
-                Triple(NavTab.ARCHIVE, "الأرشيف" to IconPaths.Archive, true)
-            ).forEach { (tab, pair, enabled) ->
-                val (title, icon) = pair
+                Triple(NavTab.TODAY, "اليوم", IconPaths.Today),
+                Triple(NavTab.CALENDAR, "التقويم", IconPaths.Calendar),
+                Triple(NavTab.SUMMARY, "الملخص", IconPaths.Chart),
+                Triple(NavTab.ARCHIVE, "الأرشيف", IconPaths.Archive)
+            ).forEach { (tab, title, icon) ->
                 val active = tab == activeTab
                 Surface(
-                    onClick = { if (enabled && !active) onSelect(tab) },
-                    enabled = enabled,
+                    onClick = { if (!active) onSelect(tab) },
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 52.dp)
-                        .semantics {
-                            contentDescription = if (enabled) title else "$title، متاح في مرحلة لاحقة"
-                        }
+                        .semantics { contentDescription = title }
                         .testTag("nav_${tab.name.lowercase(Locale.US)}"),
                     shape = RoundedCornerShape(20.dp),
                     color = if (active) p.chip else Color.Transparent,
-                    contentColor = if (!enabled) p.disabledInk else p.ink
+                    contentColor = p.ink
                 ) {
                     Column(
                         Modifier.padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Glyph(icon, size = 19.dp, color = if (!enabled) p.disabledInk else p.ink)
+                        Glyph(icon, size = 19.dp, color = if (active) p.ink else p.sub)
                         Text(
                             title,
-                            style = AppType.Label.copy(fontWeight = FontWeight.Bold),
-                            color = if (!enabled) p.disabledInk else p.ink
+                            style = AppType.Label.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Normal),
+                            color = if (active) p.ink else p.sub
                         )
-                        if (!enabled) {
-                            Text("قريباً", style = AppType.Label.copy(fontSize = 10.sp), color = p.disabledInk)
-                        }
                     }
                 }
             }

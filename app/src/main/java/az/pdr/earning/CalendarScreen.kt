@@ -1,0 +1,592 @@
+package az.pdr.earning
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.LocalDate
+import java.time.YearMonth
+
+@Composable
+fun CalendarScreen(
+    data: Snapshot?,
+    appPrefs: AppPrefs,
+    shifts: ShiftState,
+    onDataChanged: () -> Unit,
+    onSettings: () -> Unit,
+    onSelectTab: (NavTab) -> Unit
+) {
+    val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
+    val today = remember { LocalDate.now() }
+    val currentMonth = remember { YearMonth.from(today) }
+    var activeMonth by remember { mutableStateOf(currentMonth) }
+    var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
+
+    var editingRecord by remember { mutableStateOf<RecordRow?>(null) }
+    var addingRecordDate by remember { mutableStateOf<LocalDate?>(null) }
+    var addingRecordType by remember { mutableStateOf<Int?>(null) }
+    var editingJob by remember { mutableStateOf<JobRow?>(null) }
+    var addingJobDate by remember { mutableStateOf<LocalDate?>(null) }
+
+    val allRecords = remember(data) { data?.records.orEmpty() }
+    val allJobs = remember(data) { data?.jobs.orEmpty() }
+    val currency = data?.currency ?: "DH"
+    val monthData = remember(activeMonth, allRecords, allJobs, today) {
+        Analytics.calendarMonth(activeMonth, allRecords, allJobs, today)
+    }
+
+    Scaffold(
+        containerColor = p.bg,
+        contentColor = p.ink,
+        bottomBar = {
+            Column(
+                Modifier
+                    .navigationBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                BottomNavBar(activeTab = NavTab.CALENDAR, onSelect = onSelectTab)
+            }
+        }
+    ) { insets ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = insets.calculateTopPadding() + 12.dp,
+                bottom = insets.calculateBottomPadding() + 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("التقويم", Modifier.weight(1f), style = AppType.Title, color = p.ink)
+                    if (activeMonth != currentMonth) {
+                        Tap(
+                            onClick = { activeMonth = currentMonth },
+                            color = p.chip,
+                            modifier = Modifier.testTag("calendar_today_button")
+                        ) {
+                            Text("اليوم", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                        }
+                    }
+                    Surface(
+                        onClick = onSettings,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .semantics { contentDescription = "الإعدادات" }
+                            .testTag("calendar_settings_button"),
+                        shape = CircleShape,
+                        color = p.card,
+                        contentColor = p.ink,
+                        border = BorderStroke(1.dp, p.edge)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) { Glyph(IconPaths.Settings) }
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    color = p.card,
+                    border = BorderStroke(1.dp, p.line)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { activeMonth = activeMonth.minusMonths(1) },
+                                modifier = Modifier
+                                    .semantics { contentDescription = "الشهر السابق" }
+                                    .testTag("calendar_prev_month")
+                            ) {
+                                Glyph(IconPaths.PrevDay, size = 20.dp, color = p.ink)
+                            }
+                            Text(
+                                ltr(Analytics.formatMonthTitle(activeMonth)),
+                                Modifier.weight(1f),
+                                textAlign = TextAlign.Center,
+                                style = AppType.Section.tabular(),
+                                color = p.ink
+                            )
+                            IconButton(
+                                onClick = { activeMonth = activeMonth.plusMonths(1) },
+                                modifier = Modifier
+                                    .semantics { contentDescription = "الشهر التالي" }
+                                    .testTag("calendar_next_month")
+                            ) {
+                                Glyph(IconPaths.NextDay, size = 20.dp, color = p.ink)
+                            }
+                        }
+
+                        Row(Modifier.fillMaxWidth()) {
+                            Analytics.calendarWeekdays.forEach { w ->
+                                Text(
+                                    w,
+                                    Modifier.weight(1f),
+                                    textAlign = TextAlign.Center,
+                                    style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                    color = p.sub
+                                )
+                            }
+                        }
+
+                        val slots = buildList<CalendarDayCell?> {
+                            repeat(monthData.leadingBlanks) { add(null) }
+                            addAll(monthData.days)
+                            while (size % 7 != 0) add(null)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            slots.chunked(7).forEach { week ->
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    week.forEach { cell ->
+                                        if (cell == null) {
+                                            Spacer(Modifier.weight(1f).height(56.dp))
+                                        } else {
+                                            CalendarCell(
+                                                cell = cell,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { selectedDate = LocalDate.parse(cell.date) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = p.line)
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LegendItem("ساعات", p.green)
+                            LegendItem("عن بعد", p.ink)
+                            LegendItem("كريدي", p.red)
+                            LegendItem("عناصر", p.amber)
+                        }
+
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(p.tint, RoundedCornerShape(14.dp))
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MonthMiniStat("الأيام", ltr("${monthData.stats.workDays}"), Modifier.weight(1f))
+                            MonthMiniStat("الساعات", ltr(Analytics.formatHoursMinutesCompact(monthData.stats.totalMinutes)), Modifier.weight(1f))
+                            MonthMiniStat("الأجور", ltr(Money.formatNum(monthData.stats.workTotalCents)), Modifier.weight(1f), p.money)
+                            if (monthData.stats.advancesCents > 0L) {
+                                MonthMiniStat("الكريدي", ltr("−${Money.formatNum(monthData.stats.advancesCents)}"), Modifier.weight(1f), p.red)
+                            }
+                        }
+                        if (monthData.totalJobsCount > 0) {
+                            Text(
+                                "إجمالي العناصر في هذا الشهر: ${ltr("${monthData.totalJobsCount}")}",
+                                Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                style = AppType.Label.tabular(),
+                                color = p.sub
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    selectedDate?.let { picked ->
+        val dateKey = picked.toString()
+        val dayRecords = remember(allRecords, dateKey) {
+            allRecords.filter { it.deletedAt == 0L && it.date == dateKey }.sortedBy { it.oldId }
+        }
+        val dayJobs = remember(allJobs, dateKey) {
+            allJobs.filter { it.deletedAt == 0L && it.date == dateKey }.sortedWith(compareBy({ it.t }, { it.oldId }))
+        }
+        DayDetailSheet(
+            date = picked,
+            records = dayRecords,
+            jobs = dayJobs,
+            currency = currency,
+            onDismiss = { selectedDate = null },
+            onEditRecord = { row ->
+                selectedDate = null
+                editingRecord = row
+            },
+            onEditJob = { job ->
+                selectedDate = null
+                editingJob = job
+            },
+            onQuickAddRecord = { type ->
+                selectedDate = null
+                addingRecordDate = picked
+                addingRecordType = type
+            },
+            onQuickAddJob = {
+                selectedDate = null
+                addingJobDate = picked
+            }
+        )
+    }
+
+    if (addingRecordDate != null || editingRecord != null) {
+        RecordSheet(
+            shifts = shifts,
+            edit = editingRecord,
+            shift = null,
+            data = data,
+            rate = data?.defaultRate ?: 10,
+            scope = scope,
+            onClose = {
+                addingRecordDate = null
+                addingRecordType = null
+                editingRecord = null
+            },
+            onChanged = onDataChanged,
+            initialDate = addingRecordDate,
+            initialType = addingRecordType
+        )
+    }
+
+    if (addingJobDate != null || editingJob != null) {
+        JobSheet(
+            data = data,
+            appPrefs = appPrefs,
+            shifts = shifts,
+            edit = editingJob,
+            onClose = {
+                addingJobDate = null
+                editingJob = null
+            },
+            onChanged = onDataChanged,
+            initialDate = addingJobDate
+        )
+    }
+}
+
+@Composable
+private fun CalendarCell(
+    cell: CalendarDayCell,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val p = LocalPalette.current
+    val bg = when {
+        cell.hourlyMinutes > 0 -> p.tint
+        cell.hasRemote -> p.chip
+        cell.hasAdvance -> p.warn
+        else -> Color.Transparent
+    }
+    val borderColor = when {
+        cell.isToday -> p.green
+        cell.hourlyMinutes > 0 || cell.hasRemote || cell.hasAdvance -> p.line
+        else -> Color.Transparent
+    }
+    val desc = buildString {
+        append("${cell.dayOfMonth}")
+        if (cell.hourlyMinutes > 0) append("، عمل ${Analytics.formatHoursMinutesCompact(cell.hourlyMinutes)}")
+        if (cell.hasRemote) append("، عن بعد")
+        if (cell.hasAdvance) append("، كريدي")
+        if (cell.jobsCount > 0) append("، ${cell.jobsCount} عناصر")
+    }
+
+    Column(
+        modifier = modifier
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(if (cell.isToday) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = desc }
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${cell.dayOfMonth}",
+                style = AppType.Label.tabular().copy(
+                    fontWeight = if (cell.isToday || cell.hourlyMinutes > 0) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = 12.sp
+                ),
+                color = if (cell.isToday) p.money else p.ink
+            )
+            if (cell.jobsCount > 0) {
+                Box(
+                    Modifier
+                        .background(p.amber, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 4.dp, vertical = 0.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "${cell.jobsCount}",
+                        style = AppType.Label.tabular().copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        color = p.onGreen
+                    )
+                }
+            }
+        }
+
+        when {
+            cell.hourlyMinutes > 0 -> Text(
+                ltr(Analytics.formatHoursMinutesCompact(cell.hourlyMinutes)),
+                style = AppType.Label.tabular().copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                color = p.money,
+                maxLines = 1
+            )
+            cell.hasRemote -> Glyph(IconPaths.Home, size = 13.dp, color = p.ink)
+            cell.hasAdvance -> Text(
+                "كريدي",
+                style = AppType.Label.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                color = p.red,
+                maxLines = 1
+            )
+            else -> Spacer(Modifier.height(12.dp))
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.height(6.dp)
+        ) {
+            if (cell.hourlyMinutes > 0 && cell.hasRemote) {
+                Box(Modifier.size(5.dp).background(p.ink, CircleShape))
+            }
+            if (cell.hasAdvance && (cell.hourlyMinutes > 0 || cell.hasRemote)) {
+                Box(Modifier.size(5.dp).background(p.red, CircleShape))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LegendItem(label: String, color: Color) {
+    val p = LocalPalette.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        Text(label, style = AppType.Label.copy(fontSize = 11.sp), color = p.sub)
+    }
+}
+
+@Composable
+private fun MonthMiniStat(label: String, value: String, modifier: Modifier, color: Color = LocalPalette.current.ink) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(label, style = AppType.Label.copy(fontSize = 11.sp), color = LocalPalette.current.sub, maxLines = 1)
+        Text(
+            value,
+            style = AppType.Label.tabular().copy(fontWeight = FontWeight.Bold),
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DayDetailSheet(
+    date: LocalDate,
+    records: List<RecordRow>,
+    jobs: List<JobRow>,
+    currency: String,
+    onDismiss: () -> Unit,
+    onEditRecord: (RecordRow) -> Unit,
+    onEditJob: (JobRow) -> Unit,
+    onQuickAddRecord: (Int) -> Unit,
+    onQuickAddJob: () -> Unit
+) {
+    val p = LocalPalette.current
+    val dayWage = remember(records) { Money.workTotalCents(records) }
+    val dayJobsTotal = remember(jobs) { jobs.sumOf { it.cents } }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = p.card,
+        contentColor = p.ink
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(date.format(day), style = AppType.Section, color = p.ink)
+                    Text(
+                        "الأجور ${Money.format(dayWage, currency)} · العناصر ${Money.format(dayJobsTotal, currency)}",
+                        style = AppType.Label.tabular(),
+                        color = p.sub
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.semantics { contentDescription = "إغلاق" }
+                ) {
+                    Glyph(IconPaths.Close, size = 18.dp, color = p.sub)
+                }
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                QuickDayBtn("عمل", p.chip, p.ink, Modifier.weight(1f)) { onQuickAddRecord(1) }
+                QuickDayBtn("عن بعد", p.chip, p.ink, Modifier.weight(1f)) { onQuickAddRecord(2) }
+                QuickDayBtn("كريدي", p.chip, p.red, Modifier.weight(1f)) { onQuickAddRecord(0) }
+                QuickDayBtn("+ عنصر", p.green, p.onGreen, Modifier.weight(1f), onQuickAddJob)
+            }
+
+            HorizontalDivider(color = p.line)
+
+            Text("السجلات (${records.size})", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)
+            if (records.isEmpty()) {
+                Text("لا توجد سجلات في هذا اليوم.", style = AppType.Body, color = p.sub)
+            } else {
+                records.forEach { r ->
+                    val work = r.type == "work"
+                    val archived = r.batch != 0L
+                    Surface(
+                        onClick = { if (!archived) onEditRecord(r) },
+                        enabled = !archived,
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.tint,
+                        border = BorderStroke(1.dp, p.line),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        if (!work) "كريدي" else if (r.remote) "عمل عن بعد" else "عمل بالمحل",
+                                        style = AppType.Body.copy(fontWeight = FontWeight.Bold),
+                                        color = p.ink
+                                    )
+                                    if (archived) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = p.chip) {
+                                            Text(
+                                                "في الأرشيف",
+                                                Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                                style = AppType.Label.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                color = p.sub
+                                            )
+                                        }
+                                    }
+                                }
+                                val meta = buildList {
+                                    if (work && r.startTime.isNotEmpty() && r.endTime.isNotEmpty()) {
+                                        add(ltr("${r.startTime}–${r.endTime}"))
+                                    } else if (work && !r.remote && r.mins > 0) {
+                                        add(ltr(Analytics.formatHoursMinutesCompact(r.mins.toInt())))
+                                    }
+                                    if (r.note.isNotBlank()) add(r.note)
+                                }.joinToString(" · ")
+                                if (meta.isNotBlank()) Text(meta, style = AppType.Label, color = p.sub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(
+                                if (work) "+${Money.formatNum(pay(r))}" else "−${Money.formatNum(r.cents)}",
+                                style = AppType.Numeral,
+                                color = if (work) p.money else p.red
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text("العناصر (${jobs.size})", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)
+            if (jobs.isEmpty()) {
+                Text("لا توجد عناصر في هذا اليوم.", style = AppType.Body, color = p.sub)
+            } else {
+                jobs.forEach { j ->
+                    Surface(
+                        onClick = { onEditJob(j) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.tint,
+                        border = BorderStroke(1.dp, p.line),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    Jobs.isoName(j.dev.ifBlank { j.pr }),
+                                    style = AppType.Body.copy(fontWeight = FontWeight.Bold),
+                                    color = p.ink,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val sub = buildList {
+                                    if (j.dev.isNotBlank() && j.pr.isNotBlank()) add(Jobs.isoName(j.pr))
+                                    if (j.remote) add("عن بعد")
+                                    if (j.batch != 0L) add("في الأرشيف")
+                                }.joinToString(" · ")
+                                if (sub.isNotBlank()) Text(sub, style = AppType.Label, color = p.sub, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(Money.formatNum(j.cents), style = AppType.Numeral, color = p.ink)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickDayBtn(label: String, bg: Color, fg: Color, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        contentColor = fg,
+        border = BorderStroke(1.dp, if (bg == LocalPalette.current.green) bg else LocalPalette.current.edge)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text(label, style = AppType.Label.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+        }
+    }
+}

@@ -41,7 +41,8 @@ fun JobSheet(
     shifts: ShiftState,
     edit: JobRow?,
     onClose: () -> Unit,
-    onChanged: () -> Unit
+    onChanged: () -> Unit,
+    initialDate: LocalDate? = null
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
@@ -51,9 +52,12 @@ fun JobSheet(
     val allRecs = remember(data) { data?.records.orEmpty() }
     val liveOldIds = remember(allRecs) { Jobs.liveRecordOldIds(allRecs) }
 
-    val defaultDate = remember(edit, shifts.shift) {
-        val raw = edit?.date ?: shifts.shift?.date
-        runCatching { LocalDate.parse(raw ?: "") }.getOrDefault(LocalDate.now())
+    val defaultDate = remember(edit, shifts.shift, initialDate) {
+        when {
+            edit != null -> runCatching { LocalDate.parse(edit.date) }.getOrDefault(LocalDate.now())
+            initialDate != null -> initialDate
+            else -> runCatching { LocalDate.parse(shifts.shift?.date ?: "") }.getOrDefault(LocalDate.now())
+        }
     }
 
     var dev by remember(edit) { mutableStateOf(edit?.dev ?: "") }
