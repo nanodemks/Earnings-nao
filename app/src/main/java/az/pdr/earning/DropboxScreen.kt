@@ -88,8 +88,8 @@ fun DropboxScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "مزامنة Dropbox", backTag = "dropbox_back", onBack = onBack)
 
@@ -661,7 +661,7 @@ fun DropboxConflictDialog(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = AppLayout.SheetPadX)
                 .widthIn(max = 520.dp),
             shape = RoundedCornerShape(24.dp),
             color = p.card,
@@ -669,8 +669,8 @@ fun DropboxConflictDialog(
             border = BorderStroke(1.dp, p.line)
         ) {
             Column(
-                Modifier.padding(18.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                Modifier.padding(AppLayout.HeroCardPad).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

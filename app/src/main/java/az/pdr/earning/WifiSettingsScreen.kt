@@ -87,8 +87,8 @@ fun WifiSettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "الواي فاي", backTag = "diagnostics_back_button", onBack = onBack)
 

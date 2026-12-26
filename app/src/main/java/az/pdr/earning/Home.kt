@@ -2,10 +2,12 @@ package az.pdr.earning
 
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -237,12 +239,12 @@ fun Home(
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = insets.calculateTopPadding() + 12.dp,
-                bottom = insets.calculateBottomPadding() + 12.dp
+                start = AppLayout.ScreenPadX,
+                end = AppLayout.ScreenPadX,
+                top = insets.calculateTopPadding() + AppLayout.ScreenPadTop,
+                bottom = insets.calculateBottomPadding() + AppLayout.ScreenPadBottom
             ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
         ) {
             item {
                 Row(
@@ -253,10 +255,13 @@ fun Home(
                     Text("العمل", Modifier.weight(1f), style = AppType.Title, color = p.ink)
                     if (data != null) {
                         if (appPrefs.featureSearch) {
+                            val searchSrc = remember { MutableInteractionSource() }
                             Surface(
                                 onClick = { showGlobalSearch = true },
+                                interactionSource = searchSrc,
                                 modifier = Modifier
                                     .size(48.dp)
+                                    .pressScale(searchSrc, pressedScale = 0.92f)
                                     .semantics { contentDescription = "البحث الشامل في كل الفترات" }
                                     .testTag("search_toggle_button"),
                                 shape = CircleShape,
@@ -269,6 +274,7 @@ fun Home(
                                 }
                             }
                         }
+                        val shareSrc = remember { MutableInteractionSource() }
                         Surface(
                             onClick = {
                                 if (allCurrentRecords.isEmpty() && allCurrentJobs.isEmpty()) {
@@ -287,8 +293,10 @@ fun Home(
                                     )
                                 }
                             },
+                            interactionSource = shareSrc,
                             modifier = Modifier
                                 .size(48.dp)
+                                .pressScale(shareSrc, pressedScale = 0.92f)
                                 .semantics { contentDescription = "مشاركة الفترة الحالية" }
                                 .testTag("home_share_button"),
                             shape = CircleShape,
@@ -301,10 +309,13 @@ fun Home(
                             }
                         }
                     }
+                    val settingsSrc = remember { MutableInteractionSource() }
                     Surface(
                         onClick = onSettings,
+                        interactionSource = settingsSrc,
                         modifier = Modifier
                             .size(48.dp)
+                            .pressScale(settingsSrc, pressedScale = 0.92f)
                             .semantics { contentDescription = "الإعدادات" }
                             .testTag("settings_button"),
                         shape = CircleShape,
@@ -321,7 +332,12 @@ fun Home(
 
             if (data != null && appPrefs.featureSearch) {
                 item {
-                    AnimatedVisibility(visible = showSearch) {
+                    val motion = LocalMotionLevel.current
+                    AnimatedVisibility(
+                        visible = showSearch,
+                        enter = AppMotion.sectionEnter(motion),
+                        exit = AppMotion.sectionExit(motion)
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = query,
@@ -765,13 +781,19 @@ private fun Due(
 ) {
     val p = LocalPalette.current
     Panel {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            Modifier.padding(AppLayout.HeroCardPad).appAnimateContentSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).background(p.green, CircleShape))
                 Text("المستحق الآن", Modifier.weight(1f).padding(start = 8.dp), style = AppType.Label, color = p.sub)
+                val eyeSrc = remember { MutableInteractionSource() }
                 IconButton(
                     onClick = onToggleHidden,
+                    interactionSource = eyeSrc,
                     modifier = Modifier
+                        .pressScale(eyeSrc, pressedScale = 0.90f)
                         .semantics { contentDescription = if (hidden) "إظهار المبلغ المستحق" else "إخفاء المبلغ المستحق" }
                         .testTag("toggle_hide_due_button")
                 ) {
@@ -798,14 +820,14 @@ private fun Due(
                     )
                 }
             }
-            Text(
-                if (hidden) ltr("•••••• ${s.currency}") else Money.format(s.due, s.currency),
+            AnimatedAmountText(
+                text = if (hidden) ltr("•••••• ${s.currency}") else Money.format(s.due, s.currency),
                 style = AppType.Display,
                 color = p.ink
             )
             if (s.carry != 0L) {
-                Text(
-                    if (hidden) "منها مرحّل ••••" else "منها مرحّل ${Money.format(s.carry, s.currency)}",
+                AnimatedAmountText(
+                    text = if (hidden) "منها مرحّل ••••" else "منها مرحّل ${Money.format(s.carry, s.currency)}",
                     style = AppType.Label.tabular(),
                     color = p.sub
                 )
@@ -814,7 +836,7 @@ private fun Due(
             Row(Modifier.height(IntrinsicSize.Min)) {
                 Stat("الأجور", "${Money.formatNum(s.current.work)} ${s.currency}", p.ink, Modifier.weight(1f))
                 VerticalDivider(color = p.line)
-                Stat("الكريدي", "−${Money.formatNum(s.current.advances)} ${s.currency}", p.red, Modifier.weight(1f).padding(start = 16.dp))
+                Stat("الكريدي", "−${Money.formatNum(s.current.advances)} ${s.currency}", p.red, Modifier.weight(1f).padding(start = AppLayout.CardPad))
             }
         }
     }
@@ -823,7 +845,7 @@ private fun Due(
 @Composable
 private fun Stat(label: String, value: String, color: Color, modifier: Modifier) = Column(modifier) {
     Text(label, color = LocalPalette.current.sub, style = AppType.Label)
-    Text(ltr(value), color = color, style = AppType.Section.tabular())
+    AnimatedAmountText(text = ltr(value), style = AppType.Section.tabular(), color = color)
 }
 
 @Composable
@@ -845,7 +867,7 @@ private fun Day(
     val ratio = ratioInfo.ratio
     Panel {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = AppLayout.CardHeaderPadX, vertical = AppLayout.CardHeaderPadY),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -1025,7 +1047,7 @@ private fun Dock(
         }
     }
     Column(
-        Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
+        Modifier.navigationBarsPadding().padding(horizontal = AppLayout.DockPadX, vertical = AppLayout.DockPadY),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         ShiftBar(shifts, now, alertHours, showBreak = showBreak)
@@ -1095,12 +1117,13 @@ private fun Dock(
 @Composable
 internal fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
     val p = LocalPalette.current
+    val motion = LocalMotionLevel.current
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         color = p.card,
         contentColor = p.ink,
         border = BorderStroke(1.dp, p.edge),
-        shadowElevation = 6.dp
+        shadowElevation = 5.dp
     ) {
         Row(Modifier.padding(4.dp)) {
             listOf(
@@ -1110,27 +1133,40 @@ internal fun BottomNavBar(activeTab: NavTab, onSelect: (NavTab) -> Unit) {
                 Triple(NavTab.ARCHIVE, "الأرشيف", IconPaths.Archive)
             ).forEach { (tab, title, icon) ->
                 val active = tab == activeTab
+                val pillColor by animateColorAsState(
+                    targetValue = if (active) p.chip else Color.Transparent,
+                    animationSpec = AppMotion.colorSpec(motion),
+                    label = "nav_pill_${tab.name}"
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = if (active) p.ink else p.sub,
+                    animationSpec = AppMotion.colorSpec(motion),
+                    label = "nav_fg_${tab.name}"
+                )
+                val src = remember { MutableInteractionSource() }
                 Surface(
                     onClick = { if (!active) onSelect(tab) },
+                    interactionSource = src,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 52.dp)
+                        .pressScale(src, pressedScale = 0.94f)
                         .semantics { contentDescription = title }
                         .testTag("nav_${tab.name.lowercase(Locale.US)}"),
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (active) p.chip else Color.Transparent,
-                    contentColor = p.ink
+                    shape = RoundedCornerShape(18.dp),
+                    color = pillColor,
+                    contentColor = fgColor
                 ) {
                     Column(
                         Modifier.padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Glyph(icon, size = 19.dp, color = if (active) p.ink else p.sub)
+                        Glyph(icon, size = 19.dp, color = fgColor)
                         Text(
                             title,
-                            style = AppType.Label.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Normal),
-                            color = if (active) p.ink else p.sub
+                            style = AppType.Label.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                            color = fgColor
                         )
                     }
                 }
@@ -1144,7 +1180,7 @@ private fun Panel(content: @Composable ColumnScope.() -> Unit) {
     val p = LocalPalette.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(AppLayout.CardRadius),
         color = p.card,
         contentColor = p.ink,
         border = BorderStroke(1.dp, p.line)
@@ -1163,12 +1199,14 @@ internal fun Tap(
     content: @Composable RowScope.() -> Unit
 ) {
     val p = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
     val bg = if (enabled) color else p.disabledBg
     val fg = if (enabled) ink else p.disabledInk
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier,
+        interactionSource = src,
+        modifier = modifier.pressScale(src, enabled = enabled),
         shape = RoundedCornerShape(radius.dp),
         color = bg,
         contentColor = fg,
@@ -1176,7 +1214,7 @@ internal fun Tap(
         border = BorderStroke(1.dp, if (!enabled) p.line else if (color == p.green) p.green else p.edge)
     ) {
         Row(
-            Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
             content = content

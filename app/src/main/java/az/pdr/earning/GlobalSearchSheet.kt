@@ -63,7 +63,7 @@ fun GlobalSearchSheet(
                 Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.88f)
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = AppLayout.SheetPadX)
                     .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

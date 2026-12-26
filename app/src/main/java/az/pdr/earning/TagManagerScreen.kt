@@ -56,8 +56,8 @@ fun TagManagerScreen(
         modifier
             .fillMaxSize()
             .background(p.bg)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         Row(
             Modifier.fillMaxWidth(),

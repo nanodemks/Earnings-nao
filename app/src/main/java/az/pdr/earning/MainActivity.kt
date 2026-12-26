@@ -35,16 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -58,6 +52,25 @@ private enum class AppRoute {
 }
 
 private val mainTabRoutes = listOf(AppRoute.HOME, AppRoute.CALENDAR, AppRoute.SUMMARY, AppRoute.ARCHIVE)
+
+private fun routeDepth(route: AppRoute): Int = when (route) {
+    AppRoute.HOME, AppRoute.CALENDAR, AppRoute.SUMMARY, AppRoute.ARCHIVE -> 0
+    AppRoute.SETTINGS -> 1
+    AppRoute.WORK_SETTINGS,
+    AppRoute.FEATURES_SETTINGS,
+    AppRoute.ITEMS_SETTINGS,
+    AppRoute.APPEARANCE_SETTINGS,
+    AppRoute.WIDGETS_SETTINGS,
+    AppRoute.DATA_SETTINGS,
+    AppRoute.ABOUT_SETTINGS,
+    AppRoute.SECURITY,
+    AppRoute.DIAGNOSTICS -> 2
+    AppRoute.BACKUP,
+    AppRoute.DROPBOX,
+    AppRoute.TAGS,
+    AppRoute.TRASH,
+    AppRoute.IMPORT -> 3
+}
 
 /**
  * Process-scoped lock state so screen rotation / theme change does NOT re-prompt for PIN,
@@ -370,24 +383,28 @@ class MainActivity : ComponentActivity() {
 
                     Box(Modifier.fillMaxSize().then(swipeModifier)) {
                         val motion = LocalMotionLevel.current
+                        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
                         AnimatedContent(
                             targetState = route,
+                            contentKey = { it },
                             transitionSpec = {
-                                when (motion) {
-                                    MotionLevel.OFF -> EnterTransition.None togetherWith ExitTransition.None
-                                    MotionLevel.SUBTLE -> fadeIn(tween(120)) togetherWith fadeOut(tween(100))
-                                    MotionLevel.FULL -> {
-                                        val fromIdx = mainTabRoutes.indexOf(initialState)
-                                        val toIdx = mainTabRoutes.indexOf(targetState)
-                                        if (fromIdx >= 0 && toIdx >= 0) {
-                                            val dir = if (toIdx > fromIdx) -1 else 1
-                                            (slideInHorizontally(tween(220)) { it / 5 * dir } + fadeIn(tween(180))) togetherWith
-                                                (slideOutHorizontally(tween(180)) { -it / 6 * dir } + fadeOut(tween(140)))
-                                        } else {
-                                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                                        }
-                                    }
+                                val fromTabIdx = mainTabRoutes.indexOf(initialState)
+                                val toTabIdx = mainTabRoutes.indexOf(targetState)
+                                val isTabSwitch = fromTabIdx >= 0 && toTabIdx >= 0
+                                val isForward = if (isTabSwitch) {
+                                    toTabIdx > fromTabIdx
+                                } else {
+                                    val fromDepth = routeDepth(initialState)
+                                    val toDepth = routeDepth(targetState)
+                                    if (toDepth != fromDepth) toDepth > fromDepth
+                                    else targetState.ordinal > initialState.ordinal
                                 }
+                                AppMotion.routeTransition(
+                                    level = motion,
+                                    isTabSwitch = isTabSwitch,
+                                    isForward = isForward,
+                                    isRtl = isRtl
+                                )
                             },
                             label = "route_transition"
                         ) { activeRoute ->

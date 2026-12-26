@@ -95,8 +95,8 @@ fun WorkSettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "العمل", backTag = "work_settings_back", onBack = onBack)
 
@@ -287,8 +287,8 @@ fun FeaturesSettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "الميزات", backTag = "features_settings_back", onBack = onBack)
 
@@ -368,8 +368,8 @@ fun ItemsSettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "العناصر", backTag = "items_settings_back", onBack = onBack)
 
@@ -466,8 +466,8 @@ fun DataSettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "البيانات", backTag = "data_settings_back", onBack = onBack)
 
@@ -580,8 +580,8 @@ fun AboutSettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "حول", backTag = "about_settings_back", onBack = onBack)
 

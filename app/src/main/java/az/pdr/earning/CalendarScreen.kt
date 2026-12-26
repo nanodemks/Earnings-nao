@@ -102,7 +102,7 @@ fun CalendarScreen(
             Column(
                 Modifier
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = AppLayout.DockPadX, vertical = AppLayout.DockPadY)
             ) {
                 BottomNavBar(activeTab = NavTab.CALENDAR, onSelect = onSelectTab)
             }
@@ -111,12 +111,12 @@ fun CalendarScreen(
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = insets.calculateTopPadding() + 12.dp,
-                bottom = insets.calculateBottomPadding() + 16.dp
+                start = AppLayout.ScreenPadX,
+                end = AppLayout.ScreenPadX,
+                top = insets.calculateTopPadding() + AppLayout.ScreenPadTop,
+                bottom = insets.calculateBottomPadding() + AppLayout.ScreenPadBottom
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
         ) {
             item {
                 Row(
@@ -567,7 +567,7 @@ private fun DayDetailSheet(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = AppLayout.SheetPadX)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

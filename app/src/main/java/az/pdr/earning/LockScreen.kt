@@ -2,10 +2,15 @@ package az.pdr.earning
 
 import android.os.CancellationSignal
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -185,12 +191,32 @@ fun LockScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val motion = LocalMotionLevel.current
                 repeat(pinLen) { idx ->
                     val filled = idx < entered.length
+                    val dotColor by animateColorAsState(
+                        targetValue = if (filled) p.ink else p.chip,
+                        animationSpec = AppMotion.colorSpec(motion),
+                        label = "pin_dot_c_$idx"
+                    )
+                    val dotScale by animateFloatAsState(
+                        targetValue = if (filled) 1.15f else 1f,
+                        animationSpec = when (motion) {
+                            MotionLevel.OFF -> tween(0)
+                            MotionLevel.SUBTLE -> tween(110)
+                            MotionLevel.FULL -> spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)
+                        },
+                        label = "pin_dot_s_$idx"
+                    )
                     Surface(
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer {
+                                scaleX = dotScale
+                                scaleY = dotScale
+                            },
                         shape = CircleShape,
-                        color = if (filled) p.ink else p.chip,
+                        color = dotColor,
                         border = BorderStroke(1.5.dp, if (filled) p.ink else p.edge)
                     ) {}
                 }
@@ -229,11 +255,14 @@ fun LockScreen(
                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally)
                 ) {
                     if (bioReady) {
+                        val bioSrc = remember { MutableInteractionSource() }
                         Surface(
                             onClick = { triggerBio() },
                             enabled = !verifying && lockWaitSec == 0,
+                            interactionSource = bioSrc,
                             modifier = Modifier
                                 .size(68.dp)
+                                .pressScale(bioSrc, enabled = !verifying && lockWaitSec == 0, pressedScale = 0.92f)
                                 .semantics { contentDescription = "فتح بالبصمة" }
                                 .testTag("lock_bio_button"),
                             shape = CircleShape,
@@ -255,11 +284,14 @@ fun LockScreen(
                         onClick = { pressDigit("0") }
                     )
 
+                    val bsSrc = remember { MutableInteractionSource() }
                     Surface(
                         onClick = { pressBackspace() },
                         enabled = !verifying && entered.isNotEmpty(),
+                        interactionSource = bsSrc,
                         modifier = Modifier
                             .size(68.dp)
+                            .pressScale(bsSrc, enabled = !verifying && entered.isNotEmpty(), pressedScale = 0.92f)
                             .semantics { contentDescription = "حذف رقم" }
                             .testTag("lock_backspace_button"),
                         shape = CircleShape,
@@ -285,11 +317,14 @@ private fun KeypadButton(
     onClick: () -> Unit
 ) {
     val p = LocalPalette.current
+    val src = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = src,
         modifier = Modifier
             .size(68.dp)
+            .pressScale(src, enabled = enabled, pressedScale = 0.92f)
             .testTag(tag),
         shape = CircleShape,
         color = if (enabled) p.card else p.disabledBg,

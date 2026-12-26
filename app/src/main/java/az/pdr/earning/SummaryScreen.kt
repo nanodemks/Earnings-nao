@@ -130,7 +130,7 @@ fun SummaryScreen(
             Column(
                 Modifier
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = AppLayout.DockPadX, vertical = AppLayout.DockPadY)
             ) {
                 BottomNavBar(activeTab = NavTab.SUMMARY, onSelect = onSelectTab)
             }
@@ -139,12 +139,12 @@ fun SummaryScreen(
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = insets.calculateTopPadding() + 12.dp,
-                bottom = insets.calculateBottomPadding() + 16.dp
+                start = AppLayout.ScreenPadX,
+                end = AppLayout.ScreenPadX,
+                top = insets.calculateTopPadding() + AppLayout.ScreenPadTop,
+                bottom = insets.calculateBottomPadding() + AppLayout.ScreenPadBottom
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
         ) {
             item {
                 Row(
@@ -593,9 +593,9 @@ private fun KpiCard(label: String, value: String, color: Color, modifier: Modifi
         color = p.card,
         border = BorderStroke(1.dp, p.line)
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.padding(AppLayout.CardPad), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(label, style = AppType.Label, color = p.sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(value, style = AppType.Section.tabular(), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            AnimatedAmountText(text = value, style = AppType.Section.tabular(), color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -610,11 +610,11 @@ private fun SummaryWideCard(label: String, value: String, valueColor: Color, hig
         border = BorderStroke(if (highlight) 1.5.dp else 1.dp, if (highlight) p.edge else p.line)
     ) {
         Row(
-            Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            Modifier.padding(horizontal = AppLayout.CardHeaderPadX, vertical = AppLayout.CardHeaderPadY),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(label, Modifier.weight(1f), style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.ink)
-            Text(value, style = AppType.Section.tabular(), color = valueColor)
+            AnimatedAmountText(text = value, style = AppType.Section.tabular(), color = valueColor)
         }
     }
 }

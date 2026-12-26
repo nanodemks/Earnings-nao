@@ -128,7 +128,12 @@ fun ShiftBar(state: ShiftState, now: Long, alertHours: Int = 16, showBreak: Bool
             state.undo = null
         }
     }
-    androidx.compose.animation.AnimatedVisibility(visible = undo != null) {
+    val motion = LocalMotionLevel.current
+    androidx.compose.animation.AnimatedVisibility(
+        visible = undo != null,
+        enter = AppMotion.sectionEnter(motion),
+        exit = AppMotion.sectionExit(motion)
+    ) {
         undo?.let { current ->
             Surface(
                 shape = RoundedCornerShape(16.dp),

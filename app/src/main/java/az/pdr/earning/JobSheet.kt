@@ -267,7 +267,7 @@ fun JobSheet(
             Column(
                 Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                    .padding(start = AppLayout.SheetPadX, end = AppLayout.SheetPadX, bottom = AppLayout.SheetPadBottom)
                     .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -659,7 +659,7 @@ fun RemoteConvertSheet(
             Column(
                 Modifier
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                    .padding(start = AppLayout.SheetPadX, end = AppLayout.SheetPadX, bottom = AppLayout.SheetPadBottom)
                     .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

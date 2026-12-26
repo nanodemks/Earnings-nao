@@ -83,7 +83,7 @@ fun ArchiveScreen(
             Column(
                 Modifier
                     .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = AppLayout.DockPadX, vertical = AppLayout.DockPadY)
             ) {
                 BottomNavBar(activeTab = NavTab.ARCHIVE, onSelect = onSelectTab)
             }
@@ -92,12 +92,12 @@ fun ArchiveScreen(
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = insets.calculateTopPadding() + 12.dp,
-                bottom = insets.calculateBottomPadding() + 16.dp
+                start = AppLayout.ScreenPadX,
+                end = AppLayout.ScreenPadX,
+                top = insets.calculateTopPadding() + AppLayout.ScreenPadTop,
+                bottom = insets.calculateBottomPadding() + AppLayout.ScreenPadBottom
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
         ) {
             item {
                 Row(
@@ -201,15 +201,15 @@ fun ArchiveScreen(
                         color = p.card,
                         border = BorderStroke(1.dp, p.line)
                     ) {
-                        Row(Modifier.padding(16.dp).height(IntrinsicSize.Min)) {
+                        Row(Modifier.padding(AppLayout.HeroCardPad).height(IntrinsicSize.Min)) {
                             Column(Modifier.weight(1f)) {
                                 Text("مجموع المستلم", style = AppType.Label, color = p.sub)
-                                Text(Money.format(totalReceived, currency), style = AppType.Section.tabular(), color = p.money)
+                                AnimatedAmountText(text = Money.format(totalReceived, currency), style = AppType.Section.tabular(), color = p.money)
                             }
                             VerticalDivider(color = p.line)
-                            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                            Column(Modifier.weight(1f).padding(start = AppLayout.CardPad)) {
                                 Text("عدد الدفعات", style = AppType.Label, color = p.sub)
-                                Text(ltr("${ordered.size}"), style = AppType.Section.tabular(), color = p.ink)
+                                AnimatedAmountText(text = ltr("${ordered.size}"), style = AppType.Section.tabular(), color = p.ink)
                             }
                         }
                     }
@@ -445,7 +445,7 @@ private fun BatchStatementCard(
                     .fillMaxWidth()
                     .clickable(onClick = onToggle)
                     .heightIn(min = 64.dp)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = AppLayout.CardHeaderPadX, vertical = AppLayout.CardHeaderPadY),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -471,12 +471,17 @@ private fun BatchStatementCard(
                 }
             }
 
-            AnimatedVisibility(visible = expanded) {
+            val motion = LocalMotionLevel.current
+            AnimatedVisibility(
+                visible = expanded,
+                enter = AppMotion.sectionEnter(motion),
+                exit = AppMotion.sectionExit(motion)
+            ) {
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .background(p.tint)
-                        .padding(14.dp),
+                        .padding(AppLayout.CardPad),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("كشف حساب الدفعة", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)

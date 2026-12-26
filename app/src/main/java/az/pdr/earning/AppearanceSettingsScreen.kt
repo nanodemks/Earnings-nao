@@ -74,8 +74,8 @@ fun AppearanceSettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "المظهر", backTag = "appearance_settings_back", onBack = onBack)
 
@@ -370,6 +370,15 @@ fun AppearanceSettingsScreen(
                     }
                 }
             }
+            Text(
+                when (appPrefs.motionLevel) {
+                    MotionLevel.FULL -> "انتقالات كاملة باتجاه عربي مع نوابض وحركة أرقام."
+                    MotionLevel.SUBTLE -> "حركة هادئة وقصيرة وسريعة دون تكبير أو نوابض."
+                    MotionLevel.OFF -> "انتقالات فورية دون أي حركة."
+                },
+                style = AppType.Label,
+                color = p.sub
+            )
 
             HorizontalDivider(color = p.line)
 

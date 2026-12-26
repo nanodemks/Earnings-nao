@@ -107,8 +107,8 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(p.bg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = AppLayout.ScreenPadX, vertical = AppLayout.ScreenPadTop),
+        verticalArrangement = Arrangement.spacedBy(AppLayout.CardGapY)
     ) {
         SettingsTopBar(title = "الإعدادات", backTag = "settings_back_button", onBack = onBack)
 
@@ -242,15 +242,15 @@ internal fun SettingsCard(title: String, content: @Composable ColumnScope.() -> 
             modifier = Modifier.padding(horizontal = 4.dp)
         )
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth().appAnimateContentSize(),
+            shape = RoundedCornerShape(AppLayout.CardRadius),
             color = p.card,
             contentColor = p.ink,
             border = BorderStroke(1.dp, p.line)
         ) {
             Column(
-                Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.padding(AppLayout.CardPad),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 content = content
             )
         }
