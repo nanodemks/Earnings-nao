@@ -80,7 +80,23 @@ data class SettingsRow(
     val hideDueAmount: Boolean,
     val trashAutoClean: Boolean,
     val hiddenDevices: String,
-    val hiddenProblems: String
+    val hiddenProblems: String,
+    @androidx.room3.ColumnInfo(defaultValue = "'warm_paper'") val accentMode: String = AccentMode.WARM_PAPER.key,
+    @androidx.room3.ColumnInfo(defaultValue = "'#2C6E69'") val accentColorHex: String = AppColorPalette.DEFAULT_HEX,
+    @androidx.room3.ColumnInfo(defaultValue = "100") val fontScalePct: Int = FontScaleUtils.DEFAULT_PCT,
+    @androidx.room3.ColumnInfo(defaultValue = "2") val motionLevel: Int = MotionLevel.FULL.code,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val hapticsEnabled: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val iconFollowsColor: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val featureItems: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val featureRemote: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val featureCredit: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val featureBreak: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val featureSearch: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val featureSwipeTabs: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val itemsSearchEnabled: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val itemsSuggestionsEnabled: Boolean = true,
+    @androidx.room3.ColumnInfo(defaultValue = "8") val itemsSuggestionsLimit: Int = SuggestionLimitUtils.DEFAULT,
+    @androidx.room3.ColumnInfo(defaultValue = "1") val itemsLastPriceHint: Boolean = true
 ) {
     fun toData(): SettingsData = SettingsData(
         currency = currency.ifBlank { "DH" },
@@ -94,7 +110,23 @@ data class SettingsRow(
         hideDueAmount = hideDueAmount,
         trashAutoClean = trashAutoClean,
         hiddenDevices = decodeSet(hiddenDevices),
-        hiddenProblems = decodeSet(hiddenProblems)
+        hiddenProblems = decodeSet(hiddenProblems),
+        accentMode = AccentMode.fromKey(accentMode).key,
+        accentColorHex = AppColorPalette.parseHexColor(accentColorHex)?.let(AppColorPalette::formatHexColor) ?: AppColorPalette.DEFAULT_HEX,
+        fontScalePct = FontScaleUtils.clamp(fontScalePct),
+        motionLevel = MotionLevel.fromCode(motionLevel).code,
+        hapticsEnabled = hapticsEnabled,
+        iconFollowsColor = iconFollowsColor,
+        featureItems = featureItems,
+        featureRemote = featureRemote,
+        featureCredit = featureCredit,
+        featureBreak = featureBreak,
+        featureSearch = featureSearch,
+        featureSwipeTabs = featureSwipeTabs,
+        itemsSearchEnabled = itemsSearchEnabled,
+        itemsSuggestionsEnabled = itemsSuggestionsEnabled,
+        itemsSuggestionsLimit = SuggestionLimitUtils.clamp(itemsSuggestionsLimit),
+        itemsLastPriceHint = itemsLastPriceHint
     )
 
     companion object {
@@ -116,7 +148,23 @@ data class SettingsRow(
             hideDueAmount = d.hideDueAmount,
             trashAutoClean = d.trashAutoClean,
             hiddenDevices = encodeSet(d.hiddenDevices),
-            hiddenProblems = encodeSet(d.hiddenProblems)
+            hiddenProblems = encodeSet(d.hiddenProblems),
+            accentMode = AccentMode.fromKey(d.accentMode).key,
+            accentColorHex = AppColorPalette.parseHexColor(d.accentColorHex)?.let(AppColorPalette::formatHexColor) ?: AppColorPalette.DEFAULT_HEX,
+            fontScalePct = FontScaleUtils.clamp(d.fontScalePct),
+            motionLevel = MotionLevel.fromCode(d.motionLevel).code,
+            hapticsEnabled = d.hapticsEnabled,
+            iconFollowsColor = d.iconFollowsColor,
+            featureItems = d.featureItems,
+            featureRemote = d.featureRemote,
+            featureCredit = d.featureCredit,
+            featureBreak = d.featureBreak,
+            featureSearch = d.featureSearch,
+            featureSwipeTabs = d.featureSwipeTabs,
+            itemsSearchEnabled = d.itemsSearchEnabled,
+            itemsSuggestionsEnabled = d.itemsSuggestionsEnabled,
+            itemsSuggestionsLimit = SuggestionLimitUtils.clamp(d.itemsSuggestionsLimit),
+            itemsLastPriceHint = d.itemsLastPriceHint
         )
     }
 }
@@ -599,6 +647,14 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override suspend fun migrate(connection: SQLiteConnection) {
+        MigrationSql.ALTER_SETTINGS_V2_TO_V3.forEach { sql ->
+            connection.execSQL(sql)
+        }
+    }
+}
+
 @Database(
     entities = [
         RecordRow::class,
@@ -609,7 +665,7 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         ActiveShiftRow::class,
         SettingsRow::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -623,7 +679,7 @@ object Store {
     fun database(c: Context): AppDatabase =
         database ?: Room.databaseBuilder<AppDatabase>(c.applicationContext, "earning.db")
             .setDriver(AndroidSQLiteDriver())
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
             .also { database = it }
 

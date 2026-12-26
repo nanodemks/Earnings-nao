@@ -1,0 +1,575 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "94d18902f3a40e6258cb31311ac082bc",
+    "entities": [
+      {
+        "tableName": "records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`batch` INTEGER NOT NULL, `oldId` INTEGER NOT NULL, `type` TEXT NOT NULL, `date` TEXT NOT NULL, `startTime` TEXT NOT NULL, `endTime` TEXT NOT NULL, `brk` REAL NOT NULL, `mins` REAL NOT NULL, `rate` INTEGER NOT NULL, `cents` INTEGER NOT NULL, `remote` INTEGER NOT NULL, `note` TEXT NOT NULL, `deletedAt` INTEGER NOT NULL, `n` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "batch",
+            "columnName": "batch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "oldId",
+            "columnName": "oldId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "type",
+            "columnName": "type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "date",
+            "columnName": "date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "startTime",
+            "columnName": "startTime",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endTime",
+            "columnName": "endTime",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "brk",
+            "columnName": "brk",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mins",
+            "columnName": "mins",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rate",
+            "columnName": "rate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cents",
+            "columnName": "cents",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remote",
+            "columnName": "remote",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "note",
+            "columnName": "note",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedAt",
+            "columnName": "deletedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "n",
+            "columnName": "n",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "n"
+          ]
+        }
+      },
+      {
+        "tableName": "payments",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `paidAt` TEXT NOT NULL, `due` INTEGER NOT NULL, `received` INTEGER NOT NULL, `carryIn` INTEGER NOT NULL, `remain` INTEGER NOT NULL, `adj` INTEGER NOT NULL, `n` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "paidAt",
+            "columnName": "paidAt",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "due",
+            "columnName": "due",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "received",
+            "columnName": "received",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "carryIn",
+            "columnName": "carryIn",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remain",
+            "columnName": "remain",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "adj",
+            "columnName": "adj",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "n",
+            "columnName": "n",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "n"
+          ]
+        }
+      },
+      {
+        "tableName": "pays",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`batch` INTEGER NOT NULL, `oldId` INTEGER NOT NULL, `date` TEXT NOT NULL, `cents` INTEGER NOT NULL, `note` TEXT NOT NULL, `n` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "batch",
+            "columnName": "batch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "oldId",
+            "columnName": "oldId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "date",
+            "columnName": "date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cents",
+            "columnName": "cents",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "note",
+            "columnName": "note",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "n",
+            "columnName": "n",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "n"
+          ]
+        }
+      },
+      {
+        "tableName": "jobs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`batch` INTEGER NOT NULL, `oldId` INTEGER NOT NULL, `date` TEXT NOT NULL, `t` INTEGER NOT NULL, `dev` TEXT NOT NULL, `pr` TEXT NOT NULL, `cents` INTEGER NOT NULL, `remote` INTEGER NOT NULL, `rid` INTEGER NOT NULL, `wage` INTEGER NOT NULL, `deletedAt` INTEGER NOT NULL, `ab` INTEGER NOT NULL, `n` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL)",
+        "fields": [
+          {
+            "fieldPath": "batch",
+            "columnName": "batch",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "oldId",
+            "columnName": "oldId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "date",
+            "columnName": "date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "t",
+            "columnName": "t",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dev",
+            "columnName": "dev",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pr",
+            "columnName": "pr",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cents",
+            "columnName": "cents",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remote",
+            "columnName": "remote",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rid",
+            "columnName": "rid",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "wage",
+            "columnName": "wage",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deletedAt",
+            "columnName": "deletedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ab",
+            "columnName": "ab",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "n",
+            "columnName": "n",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "n"
+          ]
+        }
+      },
+      {
+        "tableName": "meta",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`header` TEXT NOT NULL, `n` INTEGER NOT NULL, PRIMARY KEY(`n`))",
+        "fields": [
+          {
+            "fieldPath": "header",
+            "columnName": "header",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "n",
+            "columnName": "n",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "n"
+          ]
+        }
+      },
+      {
+        "tableName": "active_shift",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`n` INTEGER NOT NULL, `date` TEXT NOT NULL, `start` TEXT NOT NULL, `brk` REAL NOT NULL, `breakAt` INTEGER NOT NULL, PRIMARY KEY(`n`))",
+        "fields": [
+          {
+            "fieldPath": "n",
+            "columnName": "n",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "date",
+            "columnName": "date",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "start",
+            "columnName": "start",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "brk",
+            "columnName": "brk",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "breakAt",
+            "columnName": "breakAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "n"
+          ]
+        }
+      },
+      {
+        "tableName": "settings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`n` INTEGER NOT NULL, `currency` TEXT NOT NULL, `rate` INTEGER NOT NULL, `carry` INTEGER NOT NULL, `alertHours` INTEGER NOT NULL, `shareDetail` INTEGER NOT NULL, `shareJobs` INTEGER NOT NULL, `shareJobPrices` INTEGER NOT NULL, `shareHideCredit` TEXT NOT NULL, `hideDueAmount` INTEGER NOT NULL, `trashAutoClean` INTEGER NOT NULL, `hiddenDevices` TEXT NOT NULL, `hiddenProblems` TEXT NOT NULL, `accentMode` TEXT NOT NULL DEFAULT 'warm_paper', `accentColorHex` TEXT NOT NULL DEFAULT '#2C6E69', `fontScalePct` INTEGER NOT NULL DEFAULT 100, `motionLevel` INTEGER NOT NULL DEFAULT 2, `hapticsEnabled` INTEGER NOT NULL DEFAULT 1, `iconFollowsColor` INTEGER NOT NULL DEFAULT 1, `featureItems` INTEGER NOT NULL DEFAULT 1, `featureRemote` INTEGER NOT NULL DEFAULT 1, `featureCredit` INTEGER NOT NULL DEFAULT 1, `featureBreak` INTEGER NOT NULL DEFAULT 1, `featureSearch` INTEGER NOT NULL DEFAULT 1, `featureSwipeTabs` INTEGER NOT NULL DEFAULT 1, `itemsSearchEnabled` INTEGER NOT NULL DEFAULT 1, `itemsSuggestionsEnabled` INTEGER NOT NULL DEFAULT 1, `itemsSuggestionsLimit` INTEGER NOT NULL DEFAULT 8, `itemsLastPriceHint` INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(`n`))",
+        "fields": [
+          {
+            "fieldPath": "n",
+            "columnName": "n",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "currency",
+            "columnName": "currency",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rate",
+            "columnName": "rate",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "carry",
+            "columnName": "carry",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "alertHours",
+            "columnName": "alertHours",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shareDetail",
+            "columnName": "shareDetail",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shareJobs",
+            "columnName": "shareJobs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shareJobPrices",
+            "columnName": "shareJobPrices",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "shareHideCredit",
+            "columnName": "shareHideCredit",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hideDueAmount",
+            "columnName": "hideDueAmount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "trashAutoClean",
+            "columnName": "trashAutoClean",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hiddenDevices",
+            "columnName": "hiddenDevices",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hiddenProblems",
+            "columnName": "hiddenProblems",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accentMode",
+            "columnName": "accentMode",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'warm_paper'"
+          },
+          {
+            "fieldPath": "accentColorHex",
+            "columnName": "accentColorHex",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'#2C6E69'"
+          },
+          {
+            "fieldPath": "fontScalePct",
+            "columnName": "fontScalePct",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "100"
+          },
+          {
+            "fieldPath": "motionLevel",
+            "columnName": "motionLevel",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "2"
+          },
+          {
+            "fieldPath": "hapticsEnabled",
+            "columnName": "hapticsEnabled",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "iconFollowsColor",
+            "columnName": "iconFollowsColor",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "featureItems",
+            "columnName": "featureItems",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "featureRemote",
+            "columnName": "featureRemote",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "featureCredit",
+            "columnName": "featureCredit",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "featureBreak",
+            "columnName": "featureBreak",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "featureSearch",
+            "columnName": "featureSearch",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "featureSwipeTabs",
+            "columnName": "featureSwipeTabs",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "itemsSearchEnabled",
+            "columnName": "itemsSearchEnabled",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "itemsSuggestionsEnabled",
+            "columnName": "itemsSuggestionsEnabled",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          },
+          {
+            "fieldPath": "itemsSuggestionsLimit",
+            "columnName": "itemsSuggestionsLimit",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "8"
+          },
+          {
+            "fieldPath": "itemsLastPriceHint",
+            "columnName": "itemsLastPriceHint",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "1"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "n"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '94d18902f3a40e6258cb31311ac082bc')"
+    ]
+  }
+}

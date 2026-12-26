@@ -34,12 +34,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.concurrent.thread
 
-private enum class AppRoute { HOME, CALENDAR, SUMMARY, ARCHIVE, SETTINGS, BACKUP, SECURITY, TAGS, TRASH, IMPORT, DIAGNOSTICS }
+private enum class AppRoute {
+    HOME, CALENDAR, SUMMARY, ARCHIVE,
+    SETTINGS, WORK_SETTINGS, FEATURES_SETTINGS, ITEMS_SETTINGS, APPEARANCE_SETTINGS, DATA_SETTINGS, ABOUT_SETTINGS,
+    BACKUP, SECURITY, TAGS, TRASH, IMPORT, DIAGNOSTICS
+}
+
+private val mainTabRoutes = listOf(AppRoute.HOME, AppRoute.CALENDAR, AppRoute.SUMMARY, AppRoute.ARCHIVE)
 
 /**
  * Process-scoped lock state so screen rotation / theme change does NOT re-prompt for PIN,
@@ -213,7 +230,24 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            AppTheme(themeMode = appPrefs.themeMode) {
+            // Automatically sync adaptive Wahaj launcher icon when color or follow-toggle changes
+            val desiredIconIdx = appPrefs.activeIconIndex()
+            LaunchedEffect(bootstrapped, desiredIconIdx) {
+                if (!bootstrapped) return@LaunchedEffect
+                withContext(Dispatchers.IO) {
+                    LauncherIconManager.applyIconIndex(context, desiredIconIdx)
+                }
+            }
+
+            AppTheme(
+                themeMode = appPrefs.themeMode,
+                accentMode = appPrefs.accentMode,
+                accentColorHex = appPrefs.accentColorHex,
+                fontScalePct = appPrefs.fontScalePct,
+                customFontFamily = appPrefs.customFontFamily,
+                motionLevel = appPrefs.motionLevel,
+                hapticsEnabled = appPrefs.hapticsEnabled
+            ) {
                 if (locked && securityPrefs.hasPin) {
                     LockScreen(
                         securityPrefs = securityPrefs,
@@ -223,7 +257,52 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 } else {
-                    when (route) {
+                    val isMainTab = route in mainTabRoutes
+                    val swipeModifier = if (isMainTab && appPrefs.featureSwipeTabs) {
+                        Modifier.pointerInput(route) {
+                            var dragTotal = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragTotal = 0f },
+                                onHorizontalDrag = { _, dragAmount -> dragTotal += dragAmount },
+                                onDragEnd = {
+                                    val idx = mainTabRoutes.indexOf(route)
+                                    val threshold = 110f
+                                    // RTL layout: dragging right moves to next tab; dragging left moves to previous tab
+                                    if (dragTotal > threshold && idx < mainTabRoutes.lastIndex) {
+                                        navigate(mainTabRoutes[idx + 1])
+                                    } else if (dragTotal < -threshold && idx > 0) {
+                                        navigate(mainTabRoutes[idx - 1])
+                                    }
+                                    dragTotal = 0f
+                                }
+                            )
+                        }
+                    } else Modifier
+
+                    Box(Modifier.fillMaxSize().then(swipeModifier)) {
+                        val motion = LocalMotionLevel.current
+                        AnimatedContent(
+                            targetState = route,
+                            transitionSpec = {
+                                when (motion) {
+                                    MotionLevel.OFF -> EnterTransition.None togetherWith ExitTransition.None
+                                    MotionLevel.SUBTLE -> fadeIn(tween(120)) togetherWith fadeOut(tween(100))
+                                    MotionLevel.FULL -> {
+                                        val fromIdx = mainTabRoutes.indexOf(initialState)
+                                        val toIdx = mainTabRoutes.indexOf(targetState)
+                                        if (fromIdx >= 0 && toIdx >= 0) {
+                                            val dir = if (toIdx > fromIdx) -1 else 1
+                                            (slideInHorizontally(tween(220)) { it / 5 * dir } + fadeIn(tween(180))) togetherWith
+                                                (slideOutHorizontally(tween(180)) { -it / 6 * dir } + fadeOut(tween(140)))
+                                        } else {
+                                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                        }
+                                    }
+                                }
+                            },
+                            label = "route_transition"
+                        ) { activeRoute ->
+                            when (activeRoute) {
                         AppRoute.HOME -> Home(
                             data = data,
                             loadMessage = loadMessage,
@@ -280,15 +359,72 @@ class MainActivity : ComponentActivity() {
                             SettingsScreen(
                                 modifier = Modifier.padding(insets),
                                 appPrefs = appPrefs,
+                                securityPrefs = securityPrefs,
+                                data = data,
+                                probeScreen = probeScreen,
+                                onWork = { navigate(AppRoute.WORK_SETTINGS) },
+                                onFeatures = { navigate(AppRoute.FEATURES_SETTINGS) },
+                                onItems = { navigate(AppRoute.ITEMS_SETTINGS) },
+                                onAppearance = { navigate(AppRoute.APPEARANCE_SETTINGS) },
+                                onSecurity = { navigate(AppRoute.SECURITY) },
+                                onData = { navigate(AppRoute.DATA_SETTINGS) },
+                                onDiagnostics = { navigate(AppRoute.DIAGNOSTICS) },
+                                onAbout = { navigate(AppRoute.ABOUT_SETTINGS) },
+                                onBack = { navigate(AppRoute.HOME) }
+                            )
+                        }
+
+                        AppRoute.WORK_SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            WorkSettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
                                 data = data,
                                 onDataChanged = { version++ },
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
+
+                        AppRoute.FEATURES_SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            FeaturesSettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
+
+                        AppRoute.ITEMS_SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            ItemsSettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
                                 onTags = { navigate(AppRoute.TAGS) },
-                                onTrash = { navigate(AppRoute.TRASH) },
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
+
+                        AppRoute.APPEARANCE_SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            AppearanceSettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
+
+                        AppRoute.DATA_SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            DataSettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
+                                data = data,
                                 onBackup = { navigate(AppRoute.BACKUP) },
-                                onSecurity = { navigate(AppRoute.SECURITY) },
+                                onTrash = { navigate(AppRoute.TRASH) },
                                 onImport = { navigate(AppRoute.IMPORT) },
-                                onDiagnostics = { navigate(AppRoute.DIAGNOSTICS) },
-                                onBack = { navigate(AppRoute.HOME) }
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
+
+                        AppRoute.ABOUT_SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            AboutSettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                onBack = { navigate(AppRoute.SETTINGS) }
                             )
                         }
 
@@ -299,7 +435,7 @@ class MainActivity : ComponentActivity() {
                                 data = data,
                                 onDataChanged = { version++ },
                                 onImportFile = { navigate(AppRoute.IMPORT) },
-                                onBack = { navigate(AppRoute.SETTINGS) }
+                                onBack = { navigate(AppRoute.DATA_SETTINGS) }
                             )
                         }
 
@@ -318,7 +454,7 @@ class MainActivity : ComponentActivity() {
                                 data = data,
                                 appPrefs = appPrefs,
                                 onDataChanged = { version++ },
-                                onBack = { navigate(AppRoute.SETTINGS) }
+                                onBack = { navigate(AppRoute.ITEMS_SETTINGS) }
                             )
                         }
 
@@ -329,15 +465,16 @@ class MainActivity : ComponentActivity() {
                                 appPrefs = appPrefs,
                                 shifts = shifts,
                                 onDataChanged = { version++ },
-                                onBack = { navigate(AppRoute.SETTINGS) }
+                                onBack = { navigate(AppRoute.DATA_SETTINGS) }
                             )
                         }
 
                         AppRoute.IMPORT -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
                             ImportScreen(
                                 modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
                                 onDataChanged = { version++ },
-                                onBack = { navigate(if (data == null) AppRoute.HOME else AppRoute.SETTINGS) }
+                                onBack = { navigate(if (data == null) AppRoute.HOME else AppRoute.DATA_SETTINGS) }
                             )
                         }
 
@@ -347,6 +484,8 @@ class MainActivity : ComponentActivity() {
                                 s = probeScreen,
                                 onBack = { navigate(AppRoute.SETTINGS) }
                             )
+                        }
+                            }
                         }
                     }
                 }

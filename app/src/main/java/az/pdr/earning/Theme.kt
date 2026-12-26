@@ -7,10 +7,15 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,12 +24,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -58,7 +69,11 @@ data class Palette(
     val onGreen: Color,
     val amber: Color,
     val disabledBg: Color,
-    val disabledInk: Color
+    val disabledInk: Color,
+    val accent: Color = ink,
+    val onAccent: Color = bg,
+    val accentSoft: Color = chip,
+    val accentText: Color = ink
 )
 
 private val Light = Palette(
@@ -104,10 +119,17 @@ private val Dark = Palette(
 )
 
 val LocalPalette = staticCompositionLocalOf { Light }
+val LocalMotionLevel = staticCompositionLocalOf { MotionLevel.FULL }
+val LocalHapticsEnabled = staticCompositionLocalOf { true }
 
-val AppFont = FontFamily(
+val DefaultAppFont = FontFamily(
     Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal)
 )
+
+// Backed by Compose state so custom font changes immediately propagate to all AppType usages
+private var activeAppFontState by mutableStateOf<FontFamily>(DefaultAppFont)
+val AppFont: FontFamily
+    get() = activeAppFontState
 
 fun TextStyle.tabular(): TextStyle = copy(
     fontFamily = AppFont,
@@ -115,47 +137,53 @@ fun TextStyle.tabular(): TextStyle = copy(
 )
 
 object AppType {
-    val Display = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 38.sp,
-        lineHeight = 46.sp,
-        fontFeatureSettings = "tnum"
-    )
-    val Title = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp
-    )
-    val Section = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp
-    )
-    val Body = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
-    )
-    val Label = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
-    )
-    val Numeral = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        fontFeatureSettings = "tnum"
-    )
+    val Display: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 38.sp,
+            lineHeight = 46.sp,
+            fontFeatureSettings = "tnum"
+        )
+    val Title: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 24.sp,
+            lineHeight = 32.sp
+        )
+    val Section: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 16.sp,
+            lineHeight = 22.sp
+        )
+    val Body: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFont,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.sp,
+            lineHeight = 20.sp
+        )
+    val Label: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFont,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            lineHeight = 16.sp
+        )
+    val Numeral: TextStyle
+        get() = TextStyle(
+            fontFamily = AppFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            fontFeatureSettings = "tnum"
+        )
 }
 
-private val AppTypography = Typography(
+private fun buildTypography(): Typography = Typography(
     displayLarge = AppType.Display,
     titleLarge = AppType.Title,
     titleMedium = AppType.Section,
@@ -201,19 +229,94 @@ object IconPaths {
     const val Fingerprint = "M12 11v4M9 11a3 3 0 0 1 6 0v2M6 12a6 6 0 0 1 12 0v3M4 9a8 8 0 0 1 16 0M12 18c0 1.5-.5 2.5-1 3"
     const val Backspace = "M21 6H9l-6 6 6 6h12zM12 9l6 6M18 9l-6 6"
     const val Save = "M5 3h11l3 3v15H5zM8 3v6h8V3M8 21v-6h8v6"
+    const val Palette = "M12 3a9 9 0 0 0 0 18c1.1 0 2-.9 2-2c0-.5-.2-1-.5-1.3c-.3-.3-.5-.8-.5-1.2c0-1.1.9-2 2-2h2.4A3.6 3.6 0 0 0 21 10.9C21 6.5 17 3 12 3zM7.5 11.5h.01M9.5 7.5h.01M14.5 7.5h.01M16.5 11.5h.01"
+    const val Sliders = "M4 6h10M18 6h2M16 4v4M4 12h4M12 12h8M10 10v4M4 18h12M20 18h0M18 16v4"
+    const val Info = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 10v6M12 7h.01"
+    const val Briefcase = "M3 7h18v12H3zM8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18"
+    const val Tag = "M4 4h7l9 9-7 7-9-9V4zM8.5 8.5h.01"
 }
 
 @Composable
-fun AppTheme(themeMode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () -> Unit) {
+fun rememberLightHaptic(): () -> Unit {
+    val enabled = LocalHapticsEnabled.current
+    val haptic = LocalHapticFeedback.current
+    return remember(enabled, haptic) {
+        {
+            if (enabled) {
+                runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+            }
+        }
+    }
+}
+
+@Composable
+fun AppTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    accentMode: AccentMode = AccentMode.WARM_PAPER,
+    accentColorHex: String = AppColorPalette.DEFAULT_HEX,
+    fontScalePct: Int = FontScaleUtils.DEFAULT_PCT,
+    customFontFamily: FontFamily? = null,
+    motionLevel: MotionLevel = MotionLevel.FULL,
+    hapticsEnabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
     val dark = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val p = if (dark) Dark else Light
+
+    val targetFont = customFontFamily ?: DefaultAppFont
+    activeAppFontState = targetFont
+
+    val base = if (dark) Dark else Light
+    val p = remember(dark, accentMode, accentColorHex, context) {
+        when (accentMode) {
+            AccentMode.WARM_PAPER -> base.copy(
+                accent = base.ink,
+                onAccent = base.bg,
+                accentSoft = base.chip,
+                accentText = base.ink
+            )
+            AccentMode.DYNAMIC -> {
+                val dyn = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                val rawArgb = dyn.primary.toArgb()
+                val onRaw = AppColorPalette.bestOnColor(rawArgb)
+                val readableText = AppColorPalette.ensureReadableAccent(rawArgb, base.card.toArgb(), dark)
+                val softArgb = AppColorPalette.mixRgb(base.card.toArgb(), rawArgb, if (dark) 0.22 else 0.14)
+                base.copy(
+                    green = Color(rawArgb),
+                    onGreen = Color(onRaw),
+                    accent = Color(rawArgb),
+                    onAccent = Color(onRaw),
+                    accentSoft = Color(softArgb),
+                    accentText = Color(readableText)
+                )
+            }
+            AccentMode.PALETTE, AccentMode.CUSTOM -> {
+                val rawArgb = AppColorPalette.parseHexColor(accentColorHex)
+                    ?: AppColorPalette.parseHexColor(AppColorPalette.DEFAULT_HEX)!!
+                val onRaw = AppColorPalette.bestOnColor(rawArgb)
+                val readableText = AppColorPalette.ensureReadableAccent(rawArgb, base.card.toArgb(), dark)
+                val softArgb = AppColorPalette.mixRgb(base.card.toArgb(), rawArgb, if (dark) 0.22 else 0.13)
+                base.copy(
+                    green = Color(rawArgb),
+                    onGreen = Color(onRaw),
+                    accent = Color(rawArgb),
+                    onAccent = Color(onRaw),
+                    accentSoft = Color(softArgb),
+                    accentText = Color(readableText)
+                )
+            }
+        }
+    }
+
     val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
-        primary = p.ink,
-        onPrimary = p.bg,
+        primary = p.accent,
+        onPrimary = p.onAccent,
+        primaryContainer = p.accentSoft,
+        onPrimaryContainer = p.accentText,
         secondary = p.green,
         onSecondary = p.onGreen,
         background = p.bg,
@@ -226,11 +329,25 @@ fun AppTheme(themeMode: ThemeMode = ThemeMode.SYSTEM, content: @Composable () ->
         outlineVariant = p.line,
         error = p.red
     )
+
+    val baseDensity = LocalDensity.current
+    val scaledDensity = remember(baseDensity, fontScalePct) {
+        Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * FontScaleUtils.toMultiplier(fontScalePct)
+        )
+    }
+
+    val typography = remember(targetFont) { buildTypography() }
+
     CompositionLocalProvider(
         LocalPalette provides p,
-        LocalLayoutDirection provides LayoutDirection.Rtl
+        LocalLayoutDirection provides LayoutDirection.Rtl,
+        LocalDensity provides scaledDensity,
+        LocalMotionLevel provides motionLevel,
+        LocalHapticsEnabled provides hapticsEnabled
     ) {
-        MaterialTheme(colorScheme = scheme, typography = AppTypography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
     }
 }
 

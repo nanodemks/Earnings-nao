@@ -31,18 +31,21 @@ fun GlobalSearchSheet(
     onClose: () -> Unit,
     onOpenRecord: (RecordRow) -> Unit,
     onOpenJob: (JobRow) -> Unit,
-    onOpenArchivedBatch: (Long) -> Unit
+    onOpenArchivedBatch: (Long) -> Unit,
+    includeJobs: Boolean = true
 ) {
     val p = LocalPalette.current
     val currency = data?.currency ?: "DH"
     var query by rememberSaveable { mutableStateOf("") }
     var filterName by rememberSaveable { mutableStateOf(GlobalSearchFilter.ALL.name) }
-    val filter = remember(filterName) {
-        runCatching { GlobalSearchFilter.valueOf(filterName) }.getOrDefault(GlobalSearchFilter.ALL)
+    val filter = remember(filterName, includeJobs) {
+        val raw = runCatching { GlobalSearchFilter.valueOf(filterName) }.getOrDefault(GlobalSearchFilter.ALL)
+        if (!includeJobs && raw == GlobalSearchFilter.JOBS) GlobalSearchFilter.ALL else raw
     }
 
-    val results = remember(data, query, filter) {
-        GlobalSearch.search(data, query, filter)
+    val results = remember(data, query, filter, includeJobs) {
+        val raw = GlobalSearch.search(data, query, filter)
+        if (includeJobs) raw else raw.filterIsInstance<GlobalSearchResult.Record>()
     }
     val allJobs = remember(data) { data?.jobs.orEmpty() }
     val allRecords = remember(data) { data?.records.orEmpty() }

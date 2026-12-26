@@ -57,7 +57,10 @@ fun RecordSheet(
     onClose: () -> Unit,
     onChanged: () -> Unit,
     initialDate: LocalDate? = null,
-    initialType: Int? = null
+    initialType: Int? = null,
+    showRemote: Boolean = true,
+    showCredit: Boolean = true,
+    showBreak: Boolean = true
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
@@ -67,6 +70,11 @@ fun RecordSheet(
     val today = LocalDate.now()
 
     val saveKey = "${edit?.n ?: -1L}_${shift?.date ?: "none"}_${initialDate?.toString() ?: "none"}"
+    val defaultNewType = when {
+        initialType != null -> initialType
+        showCredit -> 0
+        else -> 1
+    }
     var type by rememberSaveable(saveKey) {
         mutableIntStateOf(
             if (shift != null) 1
@@ -74,7 +82,7 @@ fun RecordSheet(
                 if (edit.type != "work") 0
                 else if (edit.remote) 2
                 else 1
-            } else initialType ?: 0
+            } else defaultNewType
         )
     }
     var dateStr by rememberSaveable(saveKey) {
@@ -248,13 +256,18 @@ fun RecordSheet(
                 if (shift != null) {
                     Text("تسجيل الخروج", style = AppType.Section, color = p.ink)
                 } else {
+                    val visibleTypes = buildList {
+                        if (showCredit || type == 0) add(0 to types[0])
+                        add(1 to types[1])
+                        if (showRemote || type == 2) add(2 to types[2])
+                    }
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .background(p.chip, RoundedCornerShape(16.dp))
                             .padding(4.dp)
                     ) {
-                        types.forEachIndexed { i, title ->
+                        visibleTypes.forEach { (i, title) ->
                             Cell(
                                 modifier = Modifier.weight(1f).testTag("record_type_$i"),
                                 color = if (i == type) p.card else p.chip,
@@ -318,12 +331,15 @@ fun RecordSheet(
                 )
 
                 if (type == 1) {
+                    val timeFields = buildList {
+                        add(Triple(0, "من", ltr(shown(from))))
+                        add(Triple(1, "إلى", ltr(shown(to))))
+                        if (showBreak || brk.isNotEmpty()) {
+                            add(Triple(2, "استراحة", "${brk.ifEmpty { "0" }} د"))
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "من" to ltr(shown(from)),
-                            "إلى" to ltr(shown(to)),
-                            "استراحة" to "${brk.ifEmpty { "0" }} د"
-                        ).forEachIndexed { i, (title, text) ->
+                        timeFields.forEach { (i, title, text) ->
                             val on = i == field
                             Surface(
                                 onClick = { field = i; fresh = true; focus.clearFocus() },
@@ -331,7 +347,7 @@ fun RecordSheet(
                                 shape = RoundedCornerShape(16.dp),
                                 color = if (on) p.chip else p.card,
                                 contentColor = p.ink,
-                                border = BorderStroke(1.5.dp, if (on) p.ink else p.line)
+                                border = BorderStroke(1.5.dp, if (on) p.accent else p.line)
                             ) {
                                 Column(
                                     Modifier.padding(6.dp),

@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ImportScreen(
     modifier: Modifier = Modifier,
+    appPrefs: AppPrefs? = null,
     onDataChanged: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -86,6 +87,8 @@ fun ImportScreen(
             busy = true
             message = "جارٍ الحفظ…"
             messageIsError = false
+            val importedPatch = snapshot.settings
+            var legacyFields: List<String> = emptyList()
             withContext(Dispatchers.IO) {
                 runCatching {
                     val repo = EarningRepository.get(context)
@@ -93,18 +96,35 @@ fun ImportScreen(
                     if (BackupSafety.hasMeaningfulData(existing)) {
                         BackupManager.saveLocalBackup(context, existing!!, BackupKind.SAFETY)
                     }
-                    repo.replaceAll(snapshot, text)
-                    Backup.summarize(repo.loadSnapshot()!!)
+                    val patch = LegacyAppearanceImport.parseFromBackupJson(snapshot.header)
+                    legacyFields = patch.appliedFields
+                    val finalSettings = when {
+                        patch.hasAnySetting -> patch.applyTo(importedPatch ?: repo.readSettings())
+                        importedPatch != null -> importedPatch
+                        else -> repo.readSettings()
+                    }
+                    val adjustedSnapshot = snapshot.copy(
+                        header = finalSettings.applyToHeader(snapshot.header),
+                        settings = finalSettings
+                    )
+                    repo.replaceAll(adjustedSnapshot, text)
+                    repo.updateSettings { finalSettings }
+                    finalSettings to Backup.summarize(repo.loadSnapshot()!!)
                 }
-            }.onSuccess {
-                saved = it
+            }.onSuccess { (finalSettings, summary) ->
+                saved = summary
                 file = null
+                appPrefs?.applyFromSettings(finalSettings)
                 onDataChanged()
-                val matches = it == Backup.summarize(snapshot)
-                message = if (matches) "حُفظت البيانات (مع نسخة أمان قبل الاستبدال)، والمحفوظ يطابق الملف."
+                val matches = summary == Backup.summarize(snapshot)
+                val appearanceNote = if (legacyFields.isNotEmpty()) {
+                    " واستُوردت إعدادات المظهر تلقائياً (${legacyFields.joinToString("، ")})."
+                } else ""
+                message = if (matches) "حُفظت البيانات (مع نسخة أمان قبل الاستبدال)، والمحفوظ يطابق الملف.$appearanceNote"
                 else "تنبيه: المحفوظ لا يطابق الملف. راجع الأرقام."
                 messageIsError = !matches
             }.onFailure {
+                ErrorLog.record(context, "ImportSave", it)
                 message = "تعذر الحفظ: ${it.message}"
                 messageIsError = true
             }

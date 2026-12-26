@@ -136,6 +136,8 @@ fun Home(
             Dock(
                 shifts = shifts,
                 alertHours = appPrefs.alertHours,
+                showItems = appPrefs.featureItems,
+                showBreak = appPrefs.featureBreak,
                 onAdd = { adding = true },
                 onAddJob = { addingJob = true },
                 onSelectTab = onSelectTab
@@ -160,19 +162,21 @@ fun Home(
                 ) {
                     Text("العمل", Modifier.weight(1f), style = AppType.Title, color = p.ink)
                     if (data != null) {
-                        Surface(
-                            onClick = { showGlobalSearch = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .semantics { contentDescription = "البحث الشامل في كل الفترات" }
-                                .testTag("search_toggle_button"),
-                            shape = CircleShape,
-                            color = if (showGlobalSearch || activeFilter) p.ink else p.card,
-                            contentColor = if (showGlobalSearch || activeFilter) p.bg else p.ink,
-                            border = BorderStroke(1.dp, p.edge)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Glyph(IconPaths.Search)
+                        if (appPrefs.featureSearch) {
+                            Surface(
+                                onClick = { showGlobalSearch = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "البحث الشامل في كل الفترات" }
+                                    .testTag("search_toggle_button"),
+                                shape = CircleShape,
+                                color = if (showGlobalSearch || activeFilter) p.accent else p.card,
+                                contentColor = if (showGlobalSearch || activeFilter) p.onAccent else p.ink,
+                                border = BorderStroke(1.dp, p.edge)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Glyph(IconPaths.Search)
+                                }
                             }
                         }
                         Surface(
@@ -225,7 +229,7 @@ fun Home(
                 }
             }
 
-            if (data != null) {
+            if (data != null && appPrefs.featureSearch) {
                 item {
                     AnimatedVisibility(visible = showSearch) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,11 +253,18 @@ fun Home(
                                     }
                                 }
                             )
+                            val visibleFilters = RecordFilter.entries.filter {
+                                when (it) {
+                                    RecordFilter.REMOTE -> appPrefs.featureRemote
+                                    RecordFilter.CREDIT -> appPrefs.featureCredit
+                                    else -> true
+                                }
+                            }
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                RecordFilter.entries.forEach { item ->
+                                visibleFilters.forEach { item ->
                                     val selected = filter == item
                                     Surface(
                                         onClick = { filter = item },
@@ -262,8 +273,8 @@ fun Home(
                                             .heightIn(min = 48.dp)
                                             .testTag("filter_${item.name.lowercase(Locale.US)}"),
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) p.ink else p.chip,
-                                        contentColor = if (selected) p.bg else p.ink
+                                        color = if (selected) p.accent else p.chip,
+                                        contentColor = if (selected) p.onAccent else p.ink
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(item.label, style = AppType.Label.copy(fontWeight = FontWeight.Bold))
@@ -299,7 +310,7 @@ fun Home(
                     )
                 }
 
-                if (uncountedRemote.isNotEmpty() && !activeFilter) {
+                if (appPrefs.featureItems && appPrefs.featureRemote && uncountedRemote.isNotEmpty() && !activeFilter) {
                     item {
                         UncountedRemoteBanner(
                             count = uncountedRemote.size,
@@ -336,7 +347,8 @@ fun Home(
                         Day(
                             date = dateKey,
                             records = recordsByDay[dateKey].orEmpty(),
-                            jobs = jobsByDay[dateKey].orEmpty(),
+                            jobs = if (appPrefs.featureItems) jobsByDay[dateKey].orEmpty() else emptyList(),
+                            showItems = appPrefs.featureItems,
                             currency = s.currency,
                             wageParts = wageParts,
                             liveOldIds = liveOldIds,
@@ -364,7 +376,10 @@ fun Home(
                 editing = null
                 shifts.sheet = false
             },
-            onChanged = onDataChanged
+            onChanged = onDataChanged,
+            showRemote = appPrefs.featureRemote,
+            showCredit = appPrefs.featureCredit,
+            showBreak = appPrefs.featureBreak
         )
     }
 
@@ -420,7 +435,8 @@ fun Home(
             onClose = { showGlobalSearch = false },
             onOpenRecord = { r -> editing = r },
             onOpenJob = { j -> editingJob = j },
-            onOpenArchivedBatch = onOpenArchivedBatch
+            onOpenArchivedBatch = onOpenArchivedBatch,
+            includeJobs = appPrefs.featureItems && appPrefs.itemsSearchEnabled
         )
     }
 }
@@ -582,6 +598,7 @@ private fun Day(
     date: String,
     records: List<RecordRow>,
     jobs: List<JobRow>,
+    showItems: Boolean,
     currency: String,
     wageParts: WageParts,
     liveOldIds: Set<Long>,
@@ -636,30 +653,32 @@ private fun Day(
                     )
                 }
             }
-            VerticalDivider(color = p.line)
-            Side("العناصر", p.amber, "${Money.formatNum(total)} $currency", p.tint, Modifier.weight(1f)) {
-                if (jobs.isEmpty()) {
-                    Text("لا توجد عناصر", Modifier.padding(vertical = 12.dp), color = p.sub, style = AppType.Label)
-                }
-                jobs.forEachIndexed { i, j ->
-                    val isUncounted = j.remote && !Jobs.isSettled(j, liveOldIds)
-                    val remoteWage = Jobs.displayWageForJob(j, wageParts)
-                    val prText = if (j.dev.isBlank()) "" else Jobs.isoName(j.pr)
-                    val extra = when {
-                        remoteWage != null -> "أجرة ${Money.format(remoteWage, currency)}"
-                        j.remote && !isUncounted -> "عن بعد"
-                        else -> ""
+            if (showItems) {
+                VerticalDivider(color = p.line)
+                Side("العناصر", p.amber, "${Money.formatNum(total)} $currency", p.tint, Modifier.weight(1f)) {
+                    if (jobs.isEmpty()) {
+                        Text("لا توجد عناصر", Modifier.padding(vertical = 12.dp), color = p.sub, style = AppType.Label)
                     }
-                    val subText = listOf(prText, extra).filter { it.isNotBlank() }.joinToString(" · ")
-                    Entry(
-                        index = i,
-                        name = Jobs.isoName(j.dev.ifBlank { j.pr }),
-                        amount = Money.formatNum(j.cents),
-                        color = p.ink,
-                        sub = subText,
-                        badge = if (isUncounted) "غير محسوب" else null,
-                        onClick = { onEditJob(j) }
-                    )
+                    jobs.forEachIndexed { i, j ->
+                        val isUncounted = j.remote && !Jobs.isSettled(j, liveOldIds)
+                        val remoteWage = Jobs.displayWageForJob(j, wageParts)
+                        val prText = if (j.dev.isBlank()) "" else Jobs.isoName(j.pr)
+                        val extra = when {
+                            remoteWage != null -> "أجرة ${Money.format(remoteWage, currency)}"
+                            j.remote && !isUncounted -> "عن بعد"
+                            else -> ""
+                        }
+                        val subText = listOf(prText, extra).filter { it.isNotBlank() }.joinToString(" · ")
+                        Entry(
+                            index = i,
+                            name = Jobs.isoName(j.dev.ifBlank { j.pr }),
+                            amount = Money.formatNum(j.cents),
+                            color = p.ink,
+                            sub = subText,
+                            badge = if (isUncounted) "غير محسوب" else null,
+                            onClick = { onEditJob(j) }
+                        )
+                    }
                 }
             }
         }
@@ -757,11 +776,14 @@ private fun Entry(
 private fun Dock(
     shifts: ShiftState,
     alertHours: Int,
+    showItems: Boolean,
+    showBreak: Boolean,
     onAdd: () -> Unit,
     onAddJob: () -> Unit,
     onSelectTab: (NavTab) -> Unit
 ) {
     val p = LocalPalette.current
+    val haptic = rememberLightHaptic()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(shifts.shift) {
         while (true) {
@@ -773,7 +795,7 @@ private fun Dock(
         Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        ShiftBar(shifts, now, alertHours)
+        ShiftBar(shifts, now, alertHours, showBreak = showBreak)
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -781,7 +803,10 @@ private fun Dock(
         ) {
             val s = shifts.shift
             Tap(
-                onClick = { if (s == null) shifts.clockIn() else shifts.sheet = true },
+                onClick = {
+                    haptic()
+                    if (s == null) shifts.clockIn() else shifts.sheet = true
+                },
                 color = p.card,
                 modifier = Modifier.weight(1f).testTag("shift_button"),
                 radius = 50,
@@ -800,25 +825,34 @@ private fun Dock(
                 )
             }
             Tap(
-                onClick = onAdd,
-                color = p.card,
+                onClick = {
+                    haptic()
+                    onAdd()
+                },
+                color = if (showItems) p.card else p.green,
+                ink = if (showItems) p.ink else p.onGreen,
                 modifier = Modifier
                     .semantics { contentDescription = "إضافة سجل" }
                     .testTag("add_record_button"),
                 shadow = 3
             ) {
-                Glyph(IconPaths.More, size = 20.dp, color = p.ink)
+                Glyph(IconPaths.More, size = 20.dp, color = if (showItems) p.ink else p.onGreen)
             }
-            Tap(
-                onClick = onAddJob,
-                color = p.green,
-                ink = p.onGreen,
-                modifier = Modifier
-                    .semantics { contentDescription = "إضافة عنصر" }
-                    .testTag("add_item_button"),
-                shadow = 3
-            ) {
-                Text("+ عنصر", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+            if (showItems) {
+                Tap(
+                    onClick = {
+                        haptic()
+                        onAddJob()
+                    },
+                    color = p.green,
+                    ink = p.onGreen,
+                    modifier = Modifier
+                        .semantics { contentDescription = "إضافة عنصر" }
+                        .testTag("add_item_button"),
+                    shadow = 3
+                ) {
+                    Text("+ عنصر", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
+                }
             }
         }
         BottomNavBar(activeTab = NavTab.TODAY, onSelect = onSelectTab)

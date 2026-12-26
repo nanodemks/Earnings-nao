@@ -104,14 +104,18 @@ fun JobSheet(
     val isSettled = edit != null && Jobs.isSettled(edit, liveOldIds)
     val canAddInlineWage = remote && !isSettled
 
-    val devSuggestions = remember(allJobs, dev, appPrefs.hiddenDevices) {
-        Jobs.suggest(allJobs, TagKind.DEVICE, dev, appPrefs.hiddenDevices, limit = 8)
+    val devSuggestions = remember(allJobs, dev, appPrefs.hiddenDevices, appPrefs.itemsSuggestionsEnabled, appPrefs.itemsSuggestionsLimit) {
+        if (appPrefs.itemsSuggestionsEnabled) {
+            Jobs.suggest(allJobs, TagKind.DEVICE, dev, appPrefs.hiddenDevices, limit = appPrefs.itemsSuggestionsLimit)
+        } else emptyList()
     }
-    val prSuggestions = remember(allJobs, pr, appPrefs.hiddenProblems) {
-        Jobs.suggest(allJobs, TagKind.PROBLEM, pr, appPrefs.hiddenProblems, limit = 8)
+    val prSuggestions = remember(allJobs, pr, appPrefs.hiddenProblems, appPrefs.itemsSuggestionsEnabled, appPrefs.itemsSuggestionsLimit) {
+        if (appPrefs.itemsSuggestionsEnabled) {
+            Jobs.suggest(allJobs, TagKind.PROBLEM, pr, appPrefs.hiddenProblems, limit = appPrefs.itemsSuggestionsLimit)
+        } else emptyList()
     }
-    val lastPriceCents = remember(allJobs, edit, dev, pr) {
-        Jobs.lastPrice(allJobs, edit?.n ?: 0L, dev, pr)
+    val lastPriceCents = remember(allJobs, edit, dev, pr, appPrefs.itemsLastPriceHint) {
+        if (appPrefs.itemsLastPriceHint) Jobs.lastPrice(allJobs, edit?.n ?: 0L, dev, pr) else null
     }
 
     fun executeSave(keepOpenForMore: Boolean, unlinkSubtractOverride: Long? = null) {
@@ -350,26 +354,28 @@ fun JobSheet(
                     Text("التاريخ: ${date.format(day)}", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = p.tint,
-                    border = BorderStroke(1.dp, p.line)
-                ) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("عن بعد", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.ink)
-                                Text("لا يُحسب ضمن نسبة اليوم حتى تتحول أجرته", style = AppType.Label, color = p.sub)
+                val showRemoteSection = appPrefs.featureRemote || remote || linkedRec != null
+                if (showRemoteSection) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = p.tint,
+                        border = BorderStroke(1.dp, p.line)
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("عن بعد", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.ink)
+                                    Text("لا يُحسب ضمن نسبة اليوم حتى تتحول أجرته", style = AppType.Label, color = p.sub)
+                                }
+                                Switch(
+                                    checked = remote,
+                                    onCheckedChange = {
+                                        remote = it
+                                        if (!it) inlineWageOn = false
+                                    },
+                                    modifier = Modifier.testTag("job_remote_switch")
+                                )
                             }
-                            Switch(
-                                checked = remote,
-                                onCheckedChange = {
-                                    remote = it
-                                    if (!it) inlineWageOn = false
-                                },
-                                modifier = Modifier.testTag("job_remote_switch")
-                            )
-                        }
 
                         if (canAddInlineWage) {
                             HorizontalDivider(color = p.line)
@@ -412,6 +418,7 @@ fun JobSheet(
                             )
                         }
                     }
+                }
                 }
 
                 if (edit == null) {

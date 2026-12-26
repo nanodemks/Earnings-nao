@@ -294,7 +294,24 @@ data class SettingsData(
     val hideDueAmount: Boolean = false,
     val trashAutoClean: Boolean = true,
     val hiddenDevices: Set<String> = emptySet(),
-    val hiddenProblems: Set<String> = emptySet()
+    val hiddenProblems: Set<String> = emptySet(),
+    // Phase 9.6 customization & feature flags
+    val accentMode: String = AccentMode.WARM_PAPER.key,
+    val accentColorHex: String = AppColorPalette.DEFAULT_HEX,
+    val fontScalePct: Int = FontScaleUtils.DEFAULT_PCT,
+    val motionLevel: Int = MotionLevel.FULL.code,
+    val hapticsEnabled: Boolean = true,
+    val iconFollowsColor: Boolean = true,
+    val featureItems: Boolean = true,
+    val featureRemote: Boolean = true,
+    val featureCredit: Boolean = true,
+    val featureBreak: Boolean = true,
+    val featureSearch: Boolean = true,
+    val featureSwipeTabs: Boolean = true,
+    val itemsSearchEnabled: Boolean = true,
+    val itemsSuggestionsEnabled: Boolean = true,
+    val itemsSuggestionsLimit: Int = SuggestionLimitUtils.DEFAULT,
+    val itemsLastPriceHint: Boolean = true
 ) {
     fun applyToHeader(rawHeader: String): String {
         val obj = runCatching { JSONObject(rawHeader) }.getOrElse { JSONObject() }
@@ -313,6 +330,22 @@ data class SettingsData(
                 put("trashAutoClean", trashAutoClean)
                 put("hiddenDevices", JSONArray(hiddenDevices.sorted()))
                 put("hiddenProblems", JSONArray(hiddenProblems.sorted()))
+                put("accentMode", AccentMode.fromKey(accentMode).key)
+                put("accentColorHex", AppColorPalette.parseHexColor(accentColorHex)?.let(AppColorPalette::formatHexColor) ?: AppColorPalette.DEFAULT_HEX)
+                put("fontScalePct", FontScaleUtils.clamp(fontScalePct))
+                put("motionLevel", MotionLevel.fromCode(motionLevel).code)
+                put("hapticsEnabled", hapticsEnabled)
+                put("iconFollowsColor", iconFollowsColor)
+                put("featureItems", featureItems)
+                put("featureRemote", featureRemote)
+                put("featureCredit", featureCredit)
+                put("featureBreak", featureBreak)
+                put("featureSearch", featureSearch)
+                put("featureSwipeTabs", featureSwipeTabs)
+                put("itemsSearchEnabled", itemsSearchEnabled)
+                put("itemsSuggestionsEnabled", itemsSuggestionsEnabled)
+                put("itemsSuggestionsLimit", SuggestionLimitUtils.clamp(itemsSuggestionsLimit))
+                put("itemsLastPriceHint", itemsLastPriceHint)
             }
         )
         return obj.toString()
@@ -326,12 +359,16 @@ data class SettingsData(
             val carry = Money.cents(obj.optDouble("carry", 0.0))
             val app = obj.optJSONObject("appSettings")
             if (app == null) {
-                return SettingsData(
+                val base = SettingsData(
                     currency = currency,
                     defaultRate = rate,
                     carry = carry
                 )
+                return LegacyAppearanceImport.parseFromBackupJson(rawHeader).applyTo(base)
             }
+            val parsedHex = AppColorPalette.parseHexColor(app.optString("accentColorHex", AppColorPalette.DEFAULT_HEX))
+                ?.let(AppColorPalette::formatHexColor)
+                ?: AppColorPalette.DEFAULT_HEX
             return SettingsData(
                 currency = currency,
                 defaultRate = rate,
@@ -344,7 +381,23 @@ data class SettingsData(
                 hideDueAmount = app.optBoolean("hideDueAmount", false),
                 trashAutoClean = app.optBoolean("trashAutoClean", true),
                 hiddenDevices = app.optJSONArray("hiddenDevices").toStringSet(),
-                hiddenProblems = app.optJSONArray("hiddenProblems").toStringSet()
+                hiddenProblems = app.optJSONArray("hiddenProblems").toStringSet(),
+                accentMode = AccentMode.fromKey(app.optString("accentMode", AccentMode.WARM_PAPER.key)).key,
+                accentColorHex = parsedHex,
+                fontScalePct = FontScaleUtils.clamp(app.optInt("fontScalePct", FontScaleUtils.DEFAULT_PCT)),
+                motionLevel = MotionLevel.fromCode(app.optInt("motionLevel", MotionLevel.FULL.code)).code,
+                hapticsEnabled = app.optBoolean("hapticsEnabled", true),
+                iconFollowsColor = app.optBoolean("iconFollowsColor", true),
+                featureItems = app.optBoolean("featureItems", true),
+                featureRemote = app.optBoolean("featureRemote", true),
+                featureCredit = app.optBoolean("featureCredit", true),
+                featureBreak = app.optBoolean("featureBreak", true),
+                featureSearch = app.optBoolean("featureSearch", true),
+                featureSwipeTabs = app.optBoolean("featureSwipeTabs", true),
+                itemsSearchEnabled = app.optBoolean("itemsSearchEnabled", true),
+                itemsSuggestionsEnabled = app.optBoolean("itemsSuggestionsEnabled", true),
+                itemsSuggestionsLimit = SuggestionLimitUtils.clamp(app.optInt("itemsSuggestionsLimit", SuggestionLimitUtils.DEFAULT)),
+                itemsLastPriceHint = app.optBoolean("itemsLastPriceHint", true)
             )
         }
 
@@ -366,4 +419,23 @@ object MigrationSql {
 
     const val CREATE_SETTINGS_TABLE =
         "CREATE TABLE IF NOT EXISTS `settings` (`n` INTEGER NOT NULL, `currency` TEXT NOT NULL, `rate` INTEGER NOT NULL, `carry` INTEGER NOT NULL, `alertHours` INTEGER NOT NULL, `shareDetail` INTEGER NOT NULL, `shareJobs` INTEGER NOT NULL, `shareJobPrices` INTEGER NOT NULL, `shareHideCredit` TEXT NOT NULL, `hideDueAmount` INTEGER NOT NULL, `trashAutoClean` INTEGER NOT NULL, `hiddenDevices` TEXT NOT NULL, `hiddenProblems` TEXT NOT NULL, PRIMARY KEY(`n`))"
+
+    val ALTER_SETTINGS_V2_TO_V3 = listOf(
+        "ALTER TABLE `settings` ADD COLUMN `accentMode` TEXT NOT NULL DEFAULT 'warm_paper'",
+        "ALTER TABLE `settings` ADD COLUMN `accentColorHex` TEXT NOT NULL DEFAULT '#2C6E69'",
+        "ALTER TABLE `settings` ADD COLUMN `fontScalePct` INTEGER NOT NULL DEFAULT 100",
+        "ALTER TABLE `settings` ADD COLUMN `motionLevel` INTEGER NOT NULL DEFAULT 2",
+        "ALTER TABLE `settings` ADD COLUMN `hapticsEnabled` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `iconFollowsColor` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `featureItems` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `featureRemote` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `featureCredit` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `featureBreak` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `featureSearch` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `featureSwipeTabs` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `itemsSearchEnabled` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `itemsSuggestionsEnabled` INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE `settings` ADD COLUMN `itemsSuggestionsLimit` INTEGER NOT NULL DEFAULT 8",
+        "ALTER TABLE `settings` ADD COLUMN `itemsLastPriceHint` INTEGER NOT NULL DEFAULT 1"
+    )
 }

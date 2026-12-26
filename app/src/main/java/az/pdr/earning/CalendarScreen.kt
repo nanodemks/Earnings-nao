@@ -213,7 +213,7 @@ fun CalendarScreen(
                                 MonthMiniStat("الكريدي", ltr("−${Money.formatNum(monthData.stats.advancesCents)}"), Modifier.weight(1f), p.red)
                             }
                         }
-                        if (monthData.totalJobsCount > 0) {
+                        if (appPrefs.featureItems && monthData.totalJobsCount > 0) {
                             Text(
                                 "إجمالي العناصر في هذا الشهر: ${ltr("${monthData.totalJobsCount}")}",
                                 Modifier.fillMaxWidth(),
@@ -239,8 +239,11 @@ fun CalendarScreen(
         DayDetailSheet(
             date = picked,
             records = dayRecords,
-            jobs = dayJobs,
+            jobs = if (appPrefs.featureItems) dayJobs else emptyList(),
             currency = currency,
+            showItems = appPrefs.featureItems,
+            showRemote = appPrefs.featureRemote,
+            showCredit = appPrefs.featureCredit,
             onDismiss = { selectedDate = null },
             onEditRecord = { row ->
                 selectedDate = null
@@ -277,7 +280,10 @@ fun CalendarScreen(
             },
             onChanged = onDataChanged,
             initialDate = addingRecordDate,
-            initialType = addingRecordType
+            initialType = addingRecordType,
+            showRemote = appPrefs.featureRemote,
+            showCredit = appPrefs.featureCredit,
+            showBreak = appPrefs.featureBreak
         )
     }
 
@@ -426,6 +432,9 @@ private fun DayDetailSheet(
     records: List<RecordRow>,
     jobs: List<JobRow>,
     currency: String,
+    showItems: Boolean,
+    showRemote: Boolean,
+    showCredit: Boolean,
     onDismiss: () -> Unit,
     onEditRecord: (RecordRow) -> Unit,
     onEditJob: (JobRow) -> Unit,
@@ -454,7 +463,8 @@ private fun DayDetailSheet(
                 Column(Modifier.weight(1f)) {
                     Text(date.format(day), style = AppType.Section, color = p.ink)
                     Text(
-                        "الأجور ${Money.format(dayWage, currency)} · العناصر ${Money.format(dayJobsTotal, currency)}",
+                        if (showItems) "الأجور ${Money.format(dayWage, currency)} · العناصر ${Money.format(dayJobsTotal, currency)}"
+                        else "الأجور ${Money.format(dayWage, currency)}",
                         style = AppType.Label.tabular(),
                         color = p.sub
                     )
@@ -469,9 +479,9 @@ private fun DayDetailSheet(
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 QuickDayBtn("عمل", p.chip, p.ink, Modifier.weight(1f)) { onQuickAddRecord(1) }
-                QuickDayBtn("عن بعد", p.chip, p.ink, Modifier.weight(1f)) { onQuickAddRecord(2) }
-                QuickDayBtn("كريدي", p.chip, p.red, Modifier.weight(1f)) { onQuickAddRecord(0) }
-                QuickDayBtn("+ عنصر", p.green, p.onGreen, Modifier.weight(1f), onQuickAddJob)
+                if (showRemote) QuickDayBtn("عن بعد", p.chip, p.ink, Modifier.weight(1f)) { onQuickAddRecord(2) }
+                if (showCredit) QuickDayBtn("كريدي", p.chip, p.red, Modifier.weight(1f)) { onQuickAddRecord(0) }
+                if (showItems) QuickDayBtn("+ عنصر", p.green, p.onGreen, Modifier.weight(1f), onQuickAddJob)
             }
 
             HorizontalDivider(color = p.line)
@@ -534,10 +544,11 @@ private fun DayDetailSheet(
                 }
             }
 
-            Text("العناصر (${jobs.size})", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)
-            if (jobs.isEmpty()) {
-                Text("لا توجد عناصر في هذا اليوم.", style = AppType.Body, color = p.sub)
-            } else {
+            if (showItems) {
+                Text("العناصر (${jobs.size})", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.sub)
+                if (jobs.isEmpty()) {
+                    Text("لا توجد عناصر في هذا اليوم.", style = AppType.Body, color = p.sub)
+                } else {
                 jobs.forEach { j ->
                     Surface(
                         onClick = { onEditJob(j) },
@@ -568,6 +579,7 @@ private fun DayDetailSheet(
                             }
                             Text(Money.formatNum(j.cents), style = AppType.Numeral, color = p.ink)
                         }
+                    }
                     }
                 }
             }

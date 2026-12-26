@@ -106,7 +106,7 @@ fun ArchiveScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("الأرشيف", Modifier.weight(1f), style = AppType.Title, color = p.ink)
-                    if (data != null) {
+                    if (data != null && appPrefs.featureSearch) {
                         Surface(
                             onClick = { showGlobalSearch = true },
                             modifier = Modifier
@@ -114,8 +114,8 @@ fun ArchiveScreen(
                                 .semantics { contentDescription = "البحث الشامل في كل الفترات" }
                                 .testTag("archive_search_button"),
                             shape = CircleShape,
-                            color = if (showGlobalSearch) p.ink else p.card,
-                            contentColor = if (showGlobalSearch) p.bg else p.ink,
+                            color = if (showGlobalSearch) p.accent else p.card,
+                            contentColor = if (showGlobalSearch) p.onAccent else p.ink,
                             border = BorderStroke(1.dp, p.edge)
                         ) {
                             Box(contentAlignment = Alignment.Center) { Glyph(IconPaths.Search) }
@@ -219,7 +219,9 @@ fun ArchiveScreen(
                     val orderedIndex = ordered.indexOfFirst { it.id == batch.id }
                     val kind = Batches.remKind(ordered, orderedIndex)
                     val records = recordsByBatch[batch.id].orEmpty().sortedWith(compareBy({ it.date }, { it.oldId }))
-                    val jobs = jobsByBatch[batch.id].orEmpty().sortedWith(compareBy({ it.date }, { it.t }, { it.oldId }))
+                    val jobs = if (appPrefs.featureItems) {
+                        jobsByBatch[batch.id].orEmpty().sortedWith(compareBy({ it.date }, { it.t }, { it.oldId }))
+                    } else emptyList()
                     val subPays = Batches.sortSubPays(
                         paysByBatch[batch.id].orEmpty().ifEmpty {
                             listOf(PayRow(batch.id, 1L, batch.paidAt, batch.received, ""))
@@ -336,7 +338,8 @@ fun ArchiveScreen(
             onClose = { showGlobalSearch = false },
             onOpenRecord = { _ -> onOpenHome() },
             onOpenJob = { j -> editingJob = j },
-            onOpenArchivedBatch = { batchId -> expandedId = batchId }
+            onOpenArchivedBatch = { batchId -> expandedId = batchId },
+            includeJobs = appPrefs.featureItems && appPrefs.itemsSearchEnabled
         )
     }
 

@@ -216,33 +216,35 @@ fun SummaryScreen(
                 }
             }
 
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = p.band,
-                    border = BorderStroke(1.dp, p.line),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SummarySubTab.entries.forEach { tab ->
-                            val selected = subTab == tab
-                            Surface(
-                                onClick = { subTab = tab },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("summary_subtab_${tab.name.lowercase(Locale.US)}"),
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (selected) p.card else Color.Transparent,
-                                contentColor = p.ink,
-                                shadowElevation = if (selected) 1.dp else 0.dp
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        tab.label,
-                                        style = AppType.Body.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
-                                        color = if (selected) p.ink else p.sub
-                                    )
+            if (appPrefs.featureItems) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = p.band,
+                        border = BorderStroke(1.dp, p.line),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SummarySubTab.entries.forEach { tab ->
+                                val selected = subTab == tab
+                                Surface(
+                                    onClick = { subTab = tab },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("summary_subtab_${tab.name.lowercase(Locale.US)}"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) p.card else Color.Transparent,
+                                    contentColor = p.ink,
+                                    shadowElevation = if (selected) 1.dp else 0.dp
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            tab.label,
+                                            style = AppType.Body.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal),
+                                            color = if (selected) p.ink else p.sub
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -250,7 +252,7 @@ fun SummaryScreen(
                 }
             }
 
-            if (subTab == SummarySubTab.WORK) {
+            if (!appPrefs.featureItems || subTab == SummarySubTab.WORK) {
                 item {
                     WorkStatsSection(
                         stats = stats,

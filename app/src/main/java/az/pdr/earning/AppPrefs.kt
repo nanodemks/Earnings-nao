@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,11 +18,17 @@ class AppPrefs(context: Context) {
     private val prefs = appContext.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Device-only UI preference
+    // Device-only UI preferences
     var themeMode by mutableStateOf(ThemeMode.fromKey(prefs.getString("theme", ThemeMode.SYSTEM.key)))
         private set
 
-    // Non-device settings (synced with Room v2 `settings` table and included in backups)
+    var customFontName by mutableStateOf(CustomFontManager.loadDisplayName(appContext))
+        private set
+
+    var customFontFamily by mutableStateOf<FontFamily?>(CustomFontManager.loadFontFamily(appContext))
+        private set
+
+    // Non-device settings (synced with Room v3 `settings` table and included in backups)
     var alertHours by mutableIntStateOf(prefs.getInt("alert_hours", 16).coerceIn(8, 24))
         private set
 
@@ -47,6 +54,63 @@ class AppPrefs(context: Context) {
         private set
 
     private var hideCreditScopes by mutableStateOf(prefs.getStringSet("share_hide_credit", emptySet())?.toSet() ?: emptySet())
+
+    // Phase 9.6 customization
+    var accentMode by mutableStateOf(AccentMode.fromKey(prefs.getString("accent_mode", AccentMode.WARM_PAPER.key)))
+        private set
+
+    var accentColorHex by mutableStateOf(
+        AppColorPalette.parseHexColor(prefs.getString("accent_hex", AppColorPalette.DEFAULT_HEX))
+            ?.let(AppColorPalette::formatHexColor)
+            ?: AppColorPalette.DEFAULT_HEX
+    )
+        private set
+
+    var fontScalePct by mutableIntStateOf(FontScaleUtils.clamp(prefs.getInt("font_scale_pct", FontScaleUtils.DEFAULT_PCT)))
+        private set
+
+    var motionLevel by mutableStateOf(MotionLevel.fromCode(prefs.getInt("motion_level", MotionLevel.FULL.code)))
+        private set
+
+    var hapticsEnabled by mutableStateOf(prefs.getBoolean("haptics_enabled", true))
+        private set
+
+    var iconFollowsColor by mutableStateOf(prefs.getBoolean("icon_follows_color", true))
+        private set
+
+    // Phase 9.6 feature toggles (hiding only, never deleting data)
+    var featureItems by mutableStateOf(prefs.getBoolean("feature_items", true))
+        private set
+
+    var featureRemote by mutableStateOf(prefs.getBoolean("feature_remote", true))
+        private set
+
+    var featureCredit by mutableStateOf(prefs.getBoolean("feature_credit", true))
+        private set
+
+    var featureBreak by mutableStateOf(prefs.getBoolean("feature_break", true))
+        private set
+
+    var featureSearch by mutableStateOf(prefs.getBoolean("feature_search", true))
+        private set
+
+    var featureSwipeTabs by mutableStateOf(prefs.getBoolean("feature_swipe_tabs", true))
+        private set
+
+    // Phase 9.6 items settings
+    var itemsSearchEnabled by mutableStateOf(prefs.getBoolean("items_search_enabled", true))
+        private set
+
+    var itemsSuggestionsEnabled by mutableStateOf(prefs.getBoolean("items_suggestions_enabled", true))
+        private set
+
+    var itemsSuggestionsLimit by mutableIntStateOf(
+        SuggestionLimitUtils.clamp(prefs.getInt("items_suggestions_limit", SuggestionLimitUtils.DEFAULT))
+    )
+        private set
+
+    var itemsLastPriceHint by mutableStateOf(prefs.getBoolean("items_last_price_hint", true))
+        private set
 
     // Backup status & device-local SAF folder config
     var autoBackupEnabled by mutableStateOf(prefs.getBoolean("auto_backup_enabled", true))
@@ -75,6 +139,9 @@ class AppPrefs(context: Context) {
 
     fun hideCreditScopesSnapshot(): Set<String> = hideCreditScopes
 
+    fun activeIconIndex(): Int =
+        AppColorPalette.resolveIconIndex(accentMode, accentColorHex, iconFollowsColor)
+
     fun applyFromSettings(s: SettingsData) {
         alertHours = s.alertHours.coerceIn(8, 24)
         hiddenDevices = s.hiddenDevices
@@ -85,6 +152,28 @@ class AppPrefs(context: Context) {
         hideCreditScopes = s.shareHideCreditScopes
         hideDueAmount = s.hideDueAmount
         trashAutoClean = s.trashAutoClean
+
+        accentMode = AccentMode.fromKey(s.accentMode)
+        accentColorHex = AppColorPalette.parseHexColor(s.accentColorHex)
+            ?.let(AppColorPalette::formatHexColor)
+            ?: AppColorPalette.DEFAULT_HEX
+        fontScalePct = FontScaleUtils.clamp(s.fontScalePct)
+        motionLevel = MotionLevel.fromCode(s.motionLevel)
+        hapticsEnabled = s.hapticsEnabled
+        iconFollowsColor = s.iconFollowsColor
+
+        featureItems = s.featureItems
+        featureRemote = s.featureRemote
+        featureCredit = s.featureCredit
+        featureBreak = s.featureBreak
+        featureSearch = s.featureSearch
+        featureSwipeTabs = s.featureSwipeTabs
+
+        itemsSearchEnabled = s.itemsSearchEnabled
+        itemsSuggestionsEnabled = s.itemsSuggestionsEnabled
+        itemsSuggestionsLimit = SuggestionLimitUtils.clamp(s.itemsSuggestionsLimit)
+        itemsLastPriceHint = s.itemsLastPriceHint
+
         prefs.edit()
             .putInt("alert_hours", alertHours)
             .putStringSet("hidden_dev", hiddenDevices)
@@ -95,18 +184,148 @@ class AppPrefs(context: Context) {
             .putStringSet("share_hide_credit", hideCreditScopes)
             .putBoolean("hide_due_amount", hideDueAmount)
             .putBoolean("trash_auto_clean", trashAutoClean)
+            .putString("accent_mode", accentMode.key)
+            .putString("accent_hex", accentColorHex)
+            .putInt("font_scale_pct", fontScalePct)
+            .putInt("motion_level", motionLevel.code)
+            .putBoolean("haptics_enabled", hapticsEnabled)
+            .putBoolean("icon_follows_color", iconFollowsColor)
+            .putBoolean("feature_items", featureItems)
+            .putBoolean("feature_remote", featureRemote)
+            .putBoolean("feature_credit", featureCredit)
+            .putBoolean("feature_break", featureBreak)
+            .putBoolean("feature_search", featureSearch)
+            .putBoolean("feature_swipe_tabs", featureSwipeTabs)
+            .putBoolean("items_search_enabled", itemsSearchEnabled)
+            .putBoolean("items_suggestions_enabled", itemsSuggestionsEnabled)
+            .putInt("items_suggestions_limit", itemsSuggestionsLimit)
+            .putBoolean("items_last_price_hint", itemsLastPriceHint)
             .apply()
     }
 
     private fun syncToDb(transform: (SettingsData) -> SettingsData) {
         ioScope.launch {
             runCatching { EarningRepository.get(appContext).updateSettings(transform) }
+                .onFailure { ErrorLog.record(appContext, "SettingsSync", it) }
         }
     }
 
     fun updateTheme(mode: ThemeMode) {
         themeMode = mode
         prefs.edit().putString("theme", mode.key).apply()
+    }
+
+    fun updateAccent(mode: AccentMode, hex: String = accentColorHex) {
+        val cleanHex = AppColorPalette.parseHexColor(hex)?.let(AppColorPalette::formatHexColor)
+            ?: AppColorPalette.DEFAULT_HEX
+        accentMode = mode
+        accentColorHex = cleanHex
+        prefs.edit()
+            .putString("accent_mode", mode.key)
+            .putString("accent_hex", cleanHex)
+            .apply()
+        syncToDb { it.copy(accentMode = mode.key, accentColorHex = cleanHex) }
+    }
+
+    fun updateFontScale(pct: Int) {
+        val clamped = FontScaleUtils.clamp(pct)
+        fontScalePct = clamped
+        prefs.edit().putInt("font_scale_pct", clamped).apply()
+        syncToDb { it.copy(fontScalePct = clamped) }
+    }
+
+    fun updateMotionLevel(level: MotionLevel) {
+        motionLevel = level
+        prefs.edit().putInt("motion_level", level.code).apply()
+        syncToDb { it.copy(motionLevel = level.code) }
+    }
+
+    fun updateHapticsEnabled(enabled: Boolean) {
+        hapticsEnabled = enabled
+        prefs.edit().putBoolean("haptics_enabled", enabled).apply()
+        syncToDb { it.copy(hapticsEnabled = enabled) }
+    }
+
+    fun updateIconFollowsColor(enabled: Boolean) {
+        iconFollowsColor = enabled
+        prefs.edit().putBoolean("icon_follows_color", enabled).apply()
+        syncToDb { it.copy(iconFollowsColor = enabled) }
+    }
+
+    fun importCustomFont(uri: Uri): Result<String> {
+        val result = CustomFontManager.importFont(appContext, uri)
+        result.onSuccess { name ->
+            customFontName = name
+            customFontFamily = CustomFontManager.loadFontFamily(appContext)
+        }
+        return result
+    }
+
+    fun clearCustomFont() {
+        CustomFontManager.clearFont(appContext)
+        customFontName = ""
+        customFontFamily = null
+    }
+
+    fun updateFeatureItems(enabled: Boolean) {
+        featureItems = enabled
+        prefs.edit().putBoolean("feature_items", enabled).apply()
+        syncToDb { it.copy(featureItems = enabled) }
+    }
+
+    fun updateFeatureRemote(enabled: Boolean) {
+        featureRemote = enabled
+        prefs.edit().putBoolean("feature_remote", enabled).apply()
+        syncToDb { it.copy(featureRemote = enabled) }
+    }
+
+    fun updateFeatureCredit(enabled: Boolean) {
+        featureCredit = enabled
+        prefs.edit().putBoolean("feature_credit", enabled).apply()
+        syncToDb { it.copy(featureCredit = enabled) }
+    }
+
+    fun updateFeatureBreak(enabled: Boolean) {
+        featureBreak = enabled
+        prefs.edit().putBoolean("feature_break", enabled).apply()
+        syncToDb { it.copy(featureBreak = enabled) }
+    }
+
+    fun updateFeatureSearch(enabled: Boolean) {
+        featureSearch = enabled
+        prefs.edit().putBoolean("feature_search", enabled).apply()
+        syncToDb { it.copy(featureSearch = enabled) }
+    }
+
+    fun updateFeatureSwipeTabs(enabled: Boolean) {
+        featureSwipeTabs = enabled
+        prefs.edit().putBoolean("feature_swipe_tabs", enabled).apply()
+        syncToDb { it.copy(featureSwipeTabs = enabled) }
+    }
+
+    fun updateItemsSearchEnabled(enabled: Boolean) {
+        itemsSearchEnabled = enabled
+        prefs.edit().putBoolean("items_search_enabled", enabled).apply()
+        syncToDb { it.copy(itemsSearchEnabled = enabled) }
+    }
+
+    fun updateItemsSuggestionsEnabled(enabled: Boolean) {
+        itemsSuggestionsEnabled = enabled
+        prefs.edit().putBoolean("items_suggestions_enabled", enabled).apply()
+        syncToDb { it.copy(itemsSuggestionsEnabled = enabled) }
+    }
+
+    fun updateItemsSuggestionsLimit(limit: Int) {
+        val clamped = SuggestionLimitUtils.clamp(limit)
+        itemsSuggestionsLimit = clamped
+        prefs.edit().putInt("items_suggestions_limit", clamped).apply()
+        syncToDb { it.copy(itemsSuggestionsLimit = clamped) }
+    }
+
+    fun updateItemsLastPriceHint(enabled: Boolean) {
+        itemsLastPriceHint = enabled
+        prefs.edit().putBoolean("items_last_price_hint", enabled).apply()
+        syncToDb { it.copy(itemsLastPriceHint = enabled) }
     }
 
     fun updateAlertHours(hours: Int) {
@@ -226,6 +445,7 @@ class AppPrefs(context: Context) {
     fun recordBackupError(message: String, timestampMs: Long = System.currentTimeMillis()) {
         lastBackupError = message.take(240)
         lastBackupErrorMs = timestampMs
+        ErrorLog.recordMessage(appContext, "Backup", lastBackupError)
         prefs.edit()
             .putString("last_backup_error", lastBackupError)
             .putLong("last_backup_error_ms", timestampMs)
@@ -244,4 +464,7 @@ class AppPrefs(context: Context) {
         }
         return lastManualBackupMs > 0L && (nowMs - lastManualBackupMs) >= days * 86_400_000L
     }
+
+    fun enabledFeaturesCount(): Int =
+        listOf(featureItems, featureRemote, featureCredit, featureBreak, featureSearch, featureSwipeTabs).count { it }
 }

@@ -102,7 +102,7 @@ fun pickTime(context: Context, value: String, onPick: (String) -> Unit) {
 }
 
 @Composable
-fun ShiftBar(state: ShiftState, now: Long, alertHours: Int = 16) {
+fun ShiftBar(state: ShiftState, now: Long, alertHours: Int = 16, showBreak: Boolean = true) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val undo = state.undo
@@ -171,15 +171,17 @@ fun ShiftBar(state: ShiftState, now: Long, alertHours: Int = 16) {
             Glyph(IconPaths.Edit, size = 16.dp, color = p.sub)
             Text("دخلت ${ltr(s.start)}", style = AppType.Numeral)
         }
-        Tap(
-            onClick = state::toggleBreak,
-            color = if (s.breakAt > 0) p.warn else p.card,
-            ink = if (s.breakAt > 0) p.warnInk else p.ink
-        ) {
-            Text(
-                if (s.breakAt > 0) "أنهِ الاستراحة" else "استراحة",
-                style = AppType.Body.copy(fontWeight = FontWeight.Bold)
-            )
+        if (showBreak) {
+            Tap(
+                onClick = state::toggleBreak,
+                color = if (s.breakAt > 0) p.warn else p.card,
+                ink = if (s.breakAt > 0) p.warnInk else p.ink
+            ) {
+                Text(
+                    if (s.breakAt > 0) "أنهِ الاستراحة" else "استراحة",
+                    style = AppType.Body.copy(fontWeight = FontWeight.Bold)
+                )
+            }
         }
     }
 }
