@@ -433,6 +433,7 @@ fun DataSettingsScreen(
     appPrefs: AppPrefs,
     data: Snapshot?,
     onBackup: () -> Unit,
+    onDropbox: () -> Unit,
     onTrash: () -> Unit,
     onImport: () -> Unit,
     onBack: () -> Unit
@@ -440,9 +441,15 @@ fun DataSettingsScreen(
     val p = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val dbxState by DropboxSyncManager.uiState.collectAsState()
+    LaunchedEffect(Unit) { DropboxSyncManager.refreshState(context) }
     val trashCount = (data?.records?.count { it.deletedAt > 0 } ?: 0) + (data?.jobs?.count { it.deletedAt > 0 } ?: 0)
     val backupOverdue = appPrefs.isManualBackupOverdue(data)
     val hasBackupError = appPrefs.lastBackupError.isNotBlank()
+    val dbxAlert = dbxState.status == DropboxSyncStatus.CONFLICT ||
+        dbxState.status == DropboxSyncStatus.REMOTE_UPDATE ||
+        dbxState.status == DropboxSyncStatus.PASSWORD_MISMATCH ||
+        dbxState.status == DropboxSyncStatus.ERROR
 
     BackHandler(onBack = onBack)
 
@@ -470,6 +477,21 @@ fun DataSettingsScreen(
                 badge = if (backupOverdue || hasBackupError) "!" else null,
                 tag = "open_backup_button",
                 onClick = onBackup
+            )
+            HorizontalDivider(color = p.line)
+            SettingsRow(
+                icon = IconPaths.Shield,
+                title = "مزامنة Dropbox",
+                subtitle = when {
+                    dbxState.lastError.isNotBlank() -> dbxState.lastError
+                    dbxState.isConnected && dbxState.lastUploadAtMs > 0L ->
+                        "${dbxState.status.label} · آخر رفع ${DropboxLogic.formatRelativeTime(dbxState.lastUploadAtMs)}"
+                    dbxState.isConnected -> dbxState.status.label
+                    else -> "مزامنة مشفرة بين هواتفك عبر حساب Dropbox"
+                },
+                badge = if (dbxAlert) "!" else null,
+                tag = "open_dropbox_button",
+                onClick = onDropbox
             )
             HorizontalDivider(color = p.line)
             SettingsRow(

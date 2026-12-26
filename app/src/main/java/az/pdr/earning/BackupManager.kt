@@ -169,6 +169,32 @@ object BackupManager {
         return LocalBackupEntry(fileName, kind, target.lastModified(), target.length(), encrypted, externalUri)
     }
 
+    /**
+     * Persists a raw (plain or encrypted) payload directly as a safety backup without modifying Room.
+     * Used before resolving Dropbox conflicts so the non-chosen cloud copy is never lost.
+     */
+    fun saveRawSafetyBackup(context: Context, rawPayload: String, tag: String = "cloud"): LocalBackupEntry? {
+        if (!BackupSafety.isValidBackupPayload(rawPayload)) return null
+        val dir = backupsDir(context)
+        val encrypted = runCatching { Backup.isEncrypted(rawPayload) }.getOrDefault(false)
+        val ext = if (encrypted) ".enc.json" else ".json"
+        val safeTag = tag.filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "cloud" }.take(16)
+        val fileName = "${BackupKind.SAFETY.prefix}-$safeTag-${LocalDateTime.now().format(stampFmt)}$ext"
+        val target = File(dir, fileName)
+        val tmp = File(dir, "$fileName.tmp")
+        tmp.writeText(rawPayload, Charsets.UTF_8)
+        if (tmp.readText(Charsets.UTF_8).length != rawPayload.length) {
+            tmp.delete()
+            return null
+        }
+        if (!tmp.renameTo(target)) {
+            target.writeText(rawPayload, Charsets.UTF_8)
+            tmp.delete()
+        }
+        rotate(dir, BackupKind.SAFETY)
+        return LocalBackupEntry(fileName, BackupKind.SAFETY, target.lastModified(), target.length(), encrypted)
+    }
+
     private fun writeVerifiedToTree(
         context: Context,
         treeUri: Uri,

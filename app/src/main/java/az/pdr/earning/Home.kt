@@ -59,6 +59,7 @@ fun Home(
     onSettings: () -> Unit,
     onImport: () -> Unit,
     onSelectTab: (NavTab) -> Unit,
+    onOpenDropbox: () -> Unit = {},
     onOpenArchivedBatch: (Long) -> Unit = {},
     pendingAction: String = "",
     onConsumePendingAction: () -> Unit = {}
@@ -66,6 +67,7 @@ fun Home(
     val p = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val dbxState by DropboxSyncManager.uiState.collectAsState()
 
     var adding by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RecordRow?>(null) }
@@ -395,6 +397,16 @@ fun Home(
                         onToggleHidden = { appPrefs.toggleHideDueAmount() },
                         onPay = { paying = true }
                     )
+                }
+
+                if ((dbxState.pendingReview != null || dbxState.needsPasswordRetry) && !dbxState.deferred && !activeFilter) {
+                    item {
+                        DropboxAlertBanner(
+                            uiState = dbxState,
+                            onOpenReview = onOpenDropbox,
+                            onDefer = { DropboxSyncManager.deferReview(context) }
+                        )
+                    }
                 }
 
                 if (wifiPendingCount > 0 && !activeFilter) {

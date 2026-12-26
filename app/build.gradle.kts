@@ -5,6 +5,9 @@ plugins {
 }
 
 val build = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
+val dropboxAppKey = (System.getenv("DROPBOX_APP_KEY") ?: "")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
 
 android {
     namespace = "az.pdr.earning"
@@ -19,6 +22,7 @@ android {
         versionCode = build
         versionName = "0.$build"
         ndk { abiFilters += "arm64-v8a" }
+        buildConfigField("String", "DROPBOX_APP_KEY", "\"$dropboxAppKey\"")
     }
     signingConfigs {
         create("debugConfig") {

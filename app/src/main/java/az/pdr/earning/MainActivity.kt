@@ -53,7 +53,7 @@ import kotlin.concurrent.thread
 private enum class AppRoute {
     HOME, CALENDAR, SUMMARY, ARCHIVE,
     SETTINGS, WORK_SETTINGS, FEATURES_SETTINGS, ITEMS_SETTINGS, APPEARANCE_SETTINGS, WIDGETS_SETTINGS, DATA_SETTINGS, ABOUT_SETTINGS,
-    BACKUP, SECURITY, TAGS, TRASH, IMPORT, DIAGNOSTICS
+    BACKUP, DROPBOX, SECURITY, TAGS, TRASH, IMPORT, DIAGNOSTICS
 }
 
 private val mainTabRoutes = listOf(AppRoute.HOME, AppRoute.CALENDAR, AppRoute.SUMMARY, AppRoute.ARCHIVE)
@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var probeScreen by mutableStateOf(ProbeScreen())
     private var locked by mutableStateOf(false)
     private var pendingShortcut by mutableStateOf("")
+    private var openDropboxAfterOAuth by mutableStateOf(false)
     private lateinit var securityPrefs: SecurityPrefs
 
     private fun applySecureFlag() {
@@ -134,9 +135,20 @@ class MainActivity : ComponentActivity() {
         applySecureFlag()
         WatchService.start(this, "فتح")
         refreshProbe()
+        DropboxSyncManager.checkOnAppOpen(this)
+    }
+
+    private fun captureOAuthRedirect(incoming: Intent?): Boolean {
+        val handled = DropboxSyncManager.handleOAuthRedirect(this, incoming?.data)
+        if (handled) {
+            incoming?.data = null
+            openDropboxAfterOAuth = true
+        }
+        return handled
     }
 
     private fun captureLaunchAction(incoming: Intent?) {
+        if (captureOAuthRedirect(incoming)) return
         if (incoming?.action == WifiSuggestionNotifier.ACTION_OPEN_SUGGESTIONS) {
             WidgetPrefs(this).setPendingShortcut("wifi_sug")
             incoming.action = Intent.ACTION_MAIN
@@ -227,9 +239,11 @@ class MainActivity : ComponentActivity() {
                 else BackupManager.cancelDaily(context)
             }
 
-            // Debounced verified auto-backup after data mutations
+            // Debounced verified auto-backup + Dropbox auto-upload after data mutations
             LaunchedEffect(version) {
-                if (version <= 0 || !appPrefs.autoBackupEnabled) return@LaunchedEffect
+                if (version <= 0) return@LaunchedEffect
+                DropboxSyncManager.markLocalDirtyAndScheduleUpload(context)
+                if (!appPrefs.autoBackupEnabled) return@LaunchedEffect
                 delay(1200)
                 val snap = withContext(Dispatchers.IO) { runCatching { repository.loadSnapshot() }.getOrNull() }
                 if (snap != null && BackupSafety.hasMeaningfulData(snap)) {
@@ -279,6 +293,16 @@ class MainActivity : ComponentActivity() {
                     navigate(AppRoute.HOME)
                 }
             }
+
+            // If user returned from Dropbox OAuth browser flow, show Dropbox screen once unlocked
+            LaunchedEffect(locked, openDropboxAfterOAuth) {
+                if (!locked && openDropboxAfterOAuth) {
+                    openDropboxAfterOAuth = false
+                    navigate(AppRoute.DROPBOX)
+                }
+            }
+
+            val dbxState by DropboxSyncManager.uiState.collectAsState()
 
             AppTheme(
                 themeMode = appPrefs.themeMode,
@@ -352,6 +376,7 @@ class MainActivity : ComponentActivity() {
                             onDataChanged = { version++ },
                             onSettings = { navigate(AppRoute.SETTINGS) },
                             onImport = { navigate(AppRoute.IMPORT) },
+                            onOpenDropbox = { navigate(AppRoute.DROPBOX) },
                             onSelectTab = selectTab,
                             onOpenArchivedBatch = { batchId ->
                                 archiveExpandBatchId = batchId
@@ -474,6 +499,7 @@ class MainActivity : ComponentActivity() {
                                 appPrefs = appPrefs,
                                 data = data,
                                 onBackup = { navigate(AppRoute.BACKUP) },
+                                onDropbox = { navigate(AppRoute.DROPBOX) },
                                 onTrash = { navigate(AppRoute.TRASH) },
                                 onImport = { navigate(AppRoute.IMPORT) },
                                 onBack = { navigate(AppRoute.SETTINGS) }
@@ -494,6 +520,14 @@ class MainActivity : ComponentActivity() {
                                 data = data,
                                 onDataChanged = { version++ },
                                 onImportFile = { navigate(AppRoute.IMPORT) },
+                                onBack = { navigate(AppRoute.DATA_SETTINGS) }
+                            )
+                        }
+
+                        AppRoute.DROPBOX -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            DropboxScreen(
+                                modifier = Modifier.padding(insets),
+                                onDataChanged = { version++ },
                                 onBack = { navigate(AppRoute.DATA_SETTINGS) }
                             )
                         }
@@ -551,6 +585,17 @@ class MainActivity : ComponentActivity() {
                         }
                             }
                         }
+                    }
+
+                    val pendingReview = dbxState.pendingReview
+                    if (pendingReview != null && !dbxState.deferred && route != AppRoute.DROPBOX) {
+                        DropboxConflictDialog(
+                            review = pendingReview,
+                            busy = dbxState.busy,
+                            onKeepLocal = { DropboxSyncManager.resolveKeepLocal(context) },
+                            onKeepCloud = { DropboxSyncManager.resolveKeepCloud(context, onApplied = { version++ }) },
+                            onDefer = { DropboxSyncManager.deferReview(context) }
+                        )
                     }
                 }
             }
