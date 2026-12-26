@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -76,6 +77,9 @@ fun Home(
     var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
     var showWifiSuggestions by rememberSaveable { mutableStateOf(false) }
     var wifiBadgeTick by remember { mutableIntStateOf(0) }
+    var wifiOpenPrompt by remember { mutableStateOf<WifiOpenCheckPrompt?>(null) }
+    var wifiExitPrefillEnd by remember { mutableStateOf<String?>(null) }
+    var wifiExitPrefillBreak by remember { mutableStateOf<Int?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by remember { mutableStateOf(RecordFilter.ALL) }
@@ -95,6 +99,36 @@ fun Home(
                     nowMs = now
                 )
             }
+        }
+    }
+
+    val currentOpenShift = shifts.shift
+    LaunchedEffect(currentOpenShift?.date, currentOpenShift?.start) {
+        val openShift = currentOpenShift ?: return@LaunchedEffect
+        if (!Probe.isTrackingEnabled(context)) return@LaunchedEffect
+        val ids = Probe.workIds(context)
+        if (ids.isEmpty()) return@LaunchedEffect
+        kotlinx.coroutines.delay(900L)
+        val noModalOpen = !adding && editing == null && !shifts.sheet &&
+            !addingJob && editingJob == null && !convertingRemote &&
+            !paying && shareRequest == null && !showGlobalSearch &&
+            !showWifiSuggestions && wifiOpenPrompt == null
+        if (!noModalOpen) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val prompt = WifiLogic.checkOpenShift(
+            shift = openShift,
+            sessions = Probe.sessions(context, now),
+            workIds = ids,
+            askedInKeys = Probe.askedInKeys(context),
+            askedOutKeys = Probe.askedOutKeys(context),
+            nowMs = now
+        )
+        if (prompt != null) {
+            when (prompt) {
+                is WifiOpenCheckPrompt.LateArrival -> Probe.markAskedIn(context, prompt.askKey)
+                is WifiOpenCheckPrompt.ForgotCheckout -> Probe.markAskedOut(context, prompt.askKey)
+            }
+            wifiOpenPrompt = prompt
         }
     }
 
@@ -458,8 +492,12 @@ fun Home(
                 adding = false
                 editing = null
                 shifts.sheet = false
+                wifiExitPrefillEnd = null
+                wifiExitPrefillBreak = null
             },
             onChanged = onDataChanged,
+            initialEnd = if (shifts.sheet) wifiExitPrefillEnd else null,
+            initialBreakMins = if (shifts.sheet) wifiExitPrefillBreak else null,
             showRemote = appPrefs.featureRemote,
             showCredit = appPrefs.featureCredit,
             showBreak = appPrefs.featureBreak
@@ -526,6 +564,10 @@ fun Home(
     if (showWifiSuggestions) {
         WifiSuggestionsSheet(
             data = data,
+            shifts = shifts,
+            showRemote = appPrefs.featureRemote,
+            showCredit = appPrefs.featureCredit,
+            showBreak = appPrefs.featureBreak,
             onDataChanged = {
                 wifiBadgeTick++
                 onDataChanged()
@@ -535,6 +577,87 @@ fun Home(
                 wifiBadgeTick++
             }
         )
+    }
+
+    wifiOpenPrompt?.let { prompt ->
+        when (prompt) {
+            is WifiOpenCheckPrompt.LateArrival -> {
+                AlertDialog(
+                    onDismissRequest = { wifiOpenPrompt = null },
+                    containerColor = p.card,
+                    titleContentColor = p.ink,
+                    textContentColor = p.ink,
+                    title = {
+                        Text(
+                            "وصلتَ إلى شبكة العمل قبل ${WifiLogic.formatDuration(prompt.diffMins)}",
+                            style = AppType.Section
+                        )
+                    },
+                    text = {
+                        Text(
+                            "سُجّل الدخول ${ltr(prompt.shift.start)}. هل يبدأ الحساب من ${ltr(prompt.wifiHm)}؟",
+                            style = AppType.Body
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                wifiOpenPrompt = null
+                                if (shifts.shift != null) {
+                                    shifts.put(shifts.shift!!.copy(date = prompt.wifiDate, start = prompt.wifiHm))
+                                    Probe.markAskedIn(context, "${prompt.wifiDate} ${prompt.wifiHm}")
+                                    Toast.makeText(context, "تم تعديل وقت الدخول", Toast.LENGTH_SHORT).show()
+                                    wifiBadgeTick++
+                                }
+                            }
+                        ) {
+                            Text("ابدأ من ${ltr(prompt.wifiHm)}", color = p.accentText, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { wifiOpenPrompt = null }) {
+                            Text("أبقِ ${ltr(prompt.shift.start)}", color = p.sub)
+                        }
+                    }
+                )
+            }
+            is WifiOpenCheckPrompt.ForgotCheckout -> {
+                AlertDialog(
+                    onDismissRequest = { wifiOpenPrompt = null },
+                    containerColor = p.card,
+                    titleContentColor = p.ink,
+                    textContentColor = p.ink,
+                    title = {
+                        Text("خرجتَ من شبكة العمل الساعة ${ltr(prompt.wifiHm)}", style = AppType.Section)
+                    },
+                    text = {
+                        Text(
+                            "ما زلتَ مسجّل دخول. هل تسجّل الخروج عند ${ltr(prompt.wifiHm)}؟",
+                            style = AppType.Body
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                wifiOpenPrompt = null
+                                if (shifts.shift != null) {
+                                    wifiExitPrefillEnd = prompt.wifiHm
+                                    wifiExitPrefillBreak = prompt.breakMinsAtExit
+                                    shifts.sheet = true
+                                }
+                            }
+                        ) {
+                            Text("سجّل الخروج ${ltr(prompt.wifiHm)}", color = p.accentText, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { wifiOpenPrompt = null }) {
+                            Text("ما زلت في العمل", color = p.sub)
+                        }
+                    }
+                )
+            }
+        }
     }
 }
 

@@ -352,7 +352,7 @@ fun BackupScreen(
                                 scope.launch {
                                     runCatching {
                                         withContext(Dispatchers.IO) {
-                                            val json = Backup.export(snap)
+                                            val json = Backup.export(snap, WidgetPrefs(context).loadConfig())
                                             BackupManager.copyToShareFile(context, json, "earning-backup-${LocalDate.now()}.json")
                                         }
                                     }.onSuccess { file ->
@@ -756,7 +756,7 @@ fun BackupScreen(
                                 scope.launch {
                                     runCatching {
                                         withContext(Dispatchers.IO) {
-                                            val json = Backup.export(snap)
+                                            val json = Backup.export(snap, WidgetPrefs(context).loadConfig())
                                             val encrypted = Backup.encrypt(json, pw)
                                             BackupManager.copyToShareFile(
                                                 context,
@@ -829,6 +829,11 @@ fun BackupScreen(
                                 }
                             }.onSuccess {
                                 busy = false
+                                val wgRestored = WidgetConfig.parseFromBackupJson(preview.rawJson, WidgetPrefs(context).loadConfig())
+                                if (wgRestored != null) {
+                                    WidgetPrefs(context).saveConfig(wgRestored)
+                                }
+                                WidgetUpdater.syncFromRoom(context)
                                 reloadList()
                                 onDataChanged()
                                 Toast.makeText(context, "تمت استعادة النسخة بنجاح", Toast.LENGTH_SHORT).show()

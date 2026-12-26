@@ -542,6 +542,8 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.padding(insets),
                                 s = probeScreen,
                                 data = data,
+                                shifts = shifts,
+                                appPrefs = appPrefs,
                                 onRefresh = { refreshProbe() },
                                 onDataChanged = { version++ },
                                 onBack = { navigate(AppRoute.SETTINGS) }

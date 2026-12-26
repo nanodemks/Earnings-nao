@@ -92,6 +92,57 @@ data class WifiExitComparison(
     val hasAnyDifference: Boolean get() = wifiStart != null || wifiEnd != null
 }
 
+data class WifiReconciliationResult(
+    val startMs: Long,
+    val endMs: Long,
+    val breakMins: Int,
+    val netMins: Int
+) {
+    val valid: Boolean get() = netMins > 0
+}
+
+data class WifiReconciliation(
+    val day: String,
+    val record: RecordRow,
+    val manualStartMs: Long,
+    val manualEndMs: Long,
+    val manualBreakMins: Int,
+    val wifiStartMs: Long,
+    val wifiEndMs: Long,
+    val wifiBreakMins: Int,
+    val startDiffers: Boolean,
+    val endDiffers: Boolean,
+    val breakDiffers: Boolean,
+    val keys: List<String>
+) {
+    fun resolve(useWifiStart: Boolean, useWifiEnd: Boolean, useWifiBreak: Boolean): WifiReconciliationResult {
+        val rs = if (startDiffers && useWifiStart) wifiStartMs else manualStartMs
+        val re = if (endDiffers && useWifiEnd) wifiEndMs else manualEndMs
+        val rb = if (breakDiffers && useWifiBreak) wifiBreakMins else manualBreakMins
+        val net = (((re - rs) / 60_000.0) - rb).roundToInt()
+        return WifiReconciliationResult(rs, re, rb, net)
+    }
+}
+
+sealed class WifiOpenCheckPrompt {
+    data class LateArrival(
+        val shift: Shift,
+        val wifiStartMs: Long,
+        val wifiDate: String,
+        val wifiHm: String,
+        val diffMins: Int,
+        val askKey: String
+    ) : WifiOpenCheckPrompt()
+
+    data class ForgotCheckout(
+        val shift: Shift,
+        val wifiEndMs: Long,
+        val wifiHm: String,
+        val breakMinsAtExit: Int,
+        val askKey: String
+    ) : WifiOpenCheckPrompt()
+}
+
 data class SavedWorkNetwork(
     val id: String,
     val label: String,
@@ -135,6 +186,14 @@ object WifiLogic {
 
     fun formatYmd(ms: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
         Instant.ofEpochMilli(ms).atZone(zoneId).toLocalDate().toString()
+
+    fun formatDiagTime(ms: Long, nowMs: Long = System.currentTimeMillis(), zoneId: ZoneId = ZoneId.systemDefault()): String {
+        if (ms <= 0L) return "لا شيء"
+        val dt = Instant.ofEpochMilli(ms).atZone(zoneId).toLocalDateTime()
+        val nowDate = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()
+        val hm = dt.toLocalTime().format(hmFmt)
+        return if (dt.toLocalDate() == nowDate) hm else "${dt.dayOfMonth}/${dt.monthValue} $hm"
+    }
 
     fun formatDuration(mins: Int): String {
         val safe = mins.coerceAtLeast(0)
@@ -405,6 +464,168 @@ object WifiLogic {
         val m = parts[1].toIntOrNull() ?: return null
         if (h !in 0..23 || m !in 0..59) return null
         return h * 60 + m
+    }
+
+    fun recordSpanMs(record: RecordRow, zoneId: ZoneId = ZoneId.systemDefault()): Pair<Long, Long>? {
+        if (record.startTime.isBlank() || record.endTime.isBlank()) return null
+        return runCatching {
+            val d = LocalDate.parse(record.date)
+            val s = LocalDateTime.of(d, LocalTime.parse(record.startTime)).atZone(zoneId).toInstant().toEpochMilli()
+            var e = LocalDateTime.of(d, LocalTime.parse(record.endTime)).atZone(zoneId).toInstant().toEpochMilli()
+            if (e <= s) e += ONE_DAY_MS
+            s to e
+        }.getOrNull()
+    }
+
+    fun buildUnknownSuggestions(
+        sessions: List<WifiSession>,
+        doneKeys: Set<String>,
+        skippedKeys: Set<String>,
+        nowMs: Long,
+        days: Int = SUGGESTION_DAYS,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<WifiDaySuggestion> {
+        val cutoff = nowMs - days * ONE_DAY_MS
+        val unknownSessions = sessions.filter { s ->
+            (s.networkId.isBlank() || s.networkId == NO_NAME) &&
+                s.startMs >= cutoff &&
+                !s.open &&
+                !s.pending &&
+                s.endMs != null &&
+                s.durationMins(nowMs) >= 1 &&
+                !isDoneOrSkipped(s, doneKeys) &&
+                !isDoneOrSkipped(s, skippedKeys)
+        }
+        val byDay = unknownSessions.groupBy { formatYmd(it.startMs, zoneId) }
+        return byDay.entries
+            .sortedByDescending { it.key }
+            .map { (day, list) ->
+                val ordered = list.sortedBy { it.startMs }
+                val canMerge = ordered.size >= 2
+                val breakMins = if (canMerge) {
+                    var totalBreakMs = 0L
+                    for (i in 1 until ordered.size) {
+                        val prevEnd = ordered[i - 1].endMs ?: continue
+                        totalBreakMs += (ordered[i].startMs - prevEnd).coerceAtLeast(0L)
+                    }
+                    (totalBreakMs / 60_000.0).roundToInt()
+                } else 0
+                WifiDaySuggestion(
+                    date = day,
+                    sessions = ordered,
+                    hasExistingRecord = false,
+                    canMerge = canMerge,
+                    mergedStartMs = ordered.first().startMs,
+                    mergedEndMs = ordered.last().endMs ?: ordered.first().startMs,
+                    mergedBreakMins = breakMins,
+                    mergedKeys = ordered.flatMap { it.keys }
+                )
+            }
+    }
+
+    fun findDayReconciliation(
+        day: String,
+        daySessions: List<WifiSession>,
+        records: List<RecordRow>,
+        doneKeys: Set<String>,
+        skippedKeys: Set<String>,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): WifiReconciliation? {
+        if (daySessions.any { it.open || it.pending || it.endMs == null }) return null
+        val active = daySessions.filter { !isDoneOrSkipped(it, skippedKeys) }.sortedBy { it.startMs }
+        if (active.isEmpty() || active.all { isDoneOrSkipped(it, doneKeys) }) return null
+        val ws = active.first().startMs
+        val we = active.last().endMs ?: return null
+        val candidates = records.filter { r ->
+            r.deletedAt == 0L && r.type == "work" && !r.remote &&
+                recordSpanMs(r, zoneId)?.let { (a, b) -> ws < b && a < we } == true
+        }
+        if (candidates.size != 1) return null
+        val rec = candidates.first()
+        val (ms, me) = recordSpanMs(rec, zoneId) ?: return null
+        var wbMs = 0L
+        for (i in 1 until active.size) {
+            val prevEnd = active[i - 1].endMs ?: continue
+            wbMs += (active[i].startMs - prevEnd).coerceAtLeast(0L)
+        }
+        val wb = (wbMs / 60_000.0).roundToInt()
+        val mb = rec.brk.roundToInt()
+        val nS = abs(ws - ms) > GAP_MERGE_MS
+        val nE = abs(we - me) > GAP_MERGE_MS
+        val nB = active.size >= 2 && abs(wb - mb) > COMPARE_DIFF_THRESHOLD_MINS
+        if (!nS && !nE && !nB) return null
+        return WifiReconciliation(
+            day = day,
+            record = rec,
+            manualStartMs = ms,
+            manualEndMs = me,
+            manualBreakMins = mb,
+            wifiStartMs = ws,
+            wifiEndMs = we,
+            wifiBreakMins = wb,
+            startDiffers = nS,
+            endDiffers = nE,
+            breakDiffers = nB,
+            keys = active.flatMap { it.keys }
+        )
+    }
+
+    fun checkOpenShift(
+        shift: Shift,
+        sessions: List<WifiSession>,
+        workIds: Set<String>,
+        askedInKeys: Set<String>,
+        askedOutKeys: Set<String>,
+        nowMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): WifiOpenCheckPrompt? {
+        val workSessions = sessions.filter { isWorkId(it.networkId, workIds) }
+        if (workSessions.isEmpty()) return null
+        val shiftStartMs = runCatching {
+            LocalDateTime.of(LocalDate.parse(shift.date), LocalTime.parse(shift.start))
+                .atZone(zoneId).toInstant().toEpochMilli()
+        }.getOrNull() ?: return null
+
+        val kin = "${shift.date} ${shift.start}"
+        if (kin !in askedInKeys) {
+            val covering = workSessions.firstOrNull { s ->
+                s.startMs <= shiftStartMs + 60_000L &&
+                    (s.open || (s.endMs != null && s.endMs >= shiftStartMs - GAP_MERGE_MS))
+            }
+            if (covering != null && (shiftStartMs - covering.startMs) > GAP_MERGE_MS) {
+                val diffMins = ((shiftStartMs - covering.startMs) / 60_000.0).roundToInt()
+                return WifiOpenCheckPrompt.LateArrival(
+                    shift = shift,
+                    wifiStartMs = covering.startMs,
+                    wifiDate = formatYmd(covering.startMs, zoneId),
+                    wifiHm = formatHm(covering.startMs, zoneId),
+                    diffMins = diffMins,
+                    askKey = kin
+                )
+            }
+        }
+
+        val last = workSessions.filter { it.startMs >= shiftStartMs - GAP_MERGE_MS }.lastOrNull()
+        val lastEnd = last?.endMs
+        if (
+            last != null &&
+            !last.open &&
+            !last.pending &&
+            lastEnd != null &&
+            lastEnd > shiftStartMs &&
+            (nowMs - lastEnd) > 30L * 60_000L &&
+            lastEnd.toString() !in askedOutKeys
+        ) {
+            val brkAtExit = (shift.brk + if (shift.breakAt > 0L) maxOf(0.0, (lastEnd - shift.breakAt) / 60_000.0) else 0.0).roundToInt()
+            return WifiOpenCheckPrompt.ForgotCheckout(
+                shift = shift,
+                wifiEndMs = lastEnd,
+                wifiHm = formatHm(lastEnd, zoneId),
+                breakMinsAtExit = brkAtExit,
+                askKey = lastEnd.toString()
+            )
+        }
+        return null
     }
 
     fun recordFromSession(

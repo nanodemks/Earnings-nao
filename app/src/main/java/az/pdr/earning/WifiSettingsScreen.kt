@@ -35,6 +35,8 @@ fun WifiSettingsScreen(
     modifier: Modifier = Modifier,
     s: ProbeScreen,
     data: Snapshot?,
+    shifts: ShiftState,
+    appPrefs: AppPrefs,
     onRefresh: () -> Unit,
     onDataChanged: () -> Unit,
     onBack: () -> Unit
@@ -264,6 +266,33 @@ fun WifiSettingsScreen(
                     }
                 }
             }
+            val nowMs = remember(s) { System.currentTimeMillis() }
+            val lastCbT = remember(s) { Probe.lastCallbackTime(context) }
+            val lastCbSrc = remember(s) { Probe.lastCallbackSource(context) }
+            val lastCheckT = remember(s) { Probe.lastCheckTime(context) }
+            val lastStartT = remember(s) { Probe.lastStartTime(context) }
+            HorizontalDivider(color = p.line)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    buildString {
+                        append("آخر استيقاظ من النظام: ")
+                        append(ltr(WifiLogic.formatDiagTime(lastCbT, nowMs)))
+                        if (lastCbT > 0L && lastCbSrc.isNotBlank()) append(" ($lastCbSrc)")
+                    },
+                    style = AppType.Label,
+                    color = p.sub
+                )
+                Text(
+                    "آخر فحص: ${ltr(WifiLogic.formatDiagTime(lastCheckT, nowMs))}",
+                    style = AppType.Label,
+                    color = p.sub
+                )
+                Text(
+                    "آخر فتح أو إقلاع: ${ltr(WifiLogic.formatDiagTime(lastStartT, nowMs))}",
+                    style = AppType.Label,
+                    color = p.sub
+                )
+            }
             HorizontalDivider(color = p.line)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tap(
@@ -316,6 +345,10 @@ fun WifiSettingsScreen(
     if (showSuggestions) {
         WifiSuggestionsSheet(
             data = data,
+            shifts = shifts,
+            showRemote = appPrefs.featureRemote,
+            showCredit = appPrefs.featureCredit,
+            showBreak = appPrefs.featureBreak,
             onDataChanged = {
                 onDataChanged()
                 reloadLocal()

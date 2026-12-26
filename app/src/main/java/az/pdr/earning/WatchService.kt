@@ -114,6 +114,7 @@ class ProbeReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
             Probe.closeOpenAtBoot(c)
+            Probe.recordStart(c)
         }
         if (Probe.isTrackingEnabled(c)) {
             WatchService.start(c, "تشغيل")

@@ -93,7 +93,7 @@ object BackupManager {
     fun saveLocalBackup(context: Context, snapshot: Snapshot, kind: BackupKind): LocalBackupEntry {
         val appPrefs = AppPrefs(context)
         val dir = backupsDir(context)
-        val plainJson = Backup.export(snapshot)
+        val plainJson = Backup.export(snapshot, WidgetPrefs(context).loadConfig())
 
         if (!BackupSafety.isValidBackupPayload(plainJson)) {
             appPrefs.recordBackupError("النسخة المولدة غير صالحة أو فارغة")

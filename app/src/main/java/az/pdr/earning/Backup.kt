@@ -65,13 +65,16 @@ object Backup {
         }.toString()
     }
 
-    fun export(s: Snapshot): String {
+    fun export(s: Snapshot, widgetConfig: WidgetConfig? = null): String {
         val baseHeader = s.settings?.applyToHeader(s.header) ?: s.header
         val root = runCatching { JSONObject(baseHeader) }.getOrElse { JSONObject() }
         root.put("app", "earnings")
         root.put("version", 5)
         root.put("currency", s.currency)
         root.put("carry", s.carry / 100.0)
+        if (widgetConfig != null) {
+            WidgetConfig.injectIntoRootJson(root, widgetConfig)
+        }
 
         fun recordToJson(r: RecordRow, fallbackId: Long): JSONObject = JSONObject().apply {
             val id = if (r.oldId != 0L) r.oldId else fallbackId

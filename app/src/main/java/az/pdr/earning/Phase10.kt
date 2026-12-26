@@ -51,7 +51,49 @@ data class WidgetConfig(
     val iconStyle: WidgetIconStyle = WidgetIconStyle.OUTLINE,
     val liveNotificationEnabled: Boolean = true,
     val overdueAlertEnabled: Boolean = true
-)
+) {
+    fun toLegacyJson(): JSONObject = JSONObject().apply {
+        put("bg", bgStyle.code)
+        put("fg", fgStyle.code)
+        put("ic", iconStyle.code)
+        put("label", showLabels)
+        put("on", workEnabled)
+        put("total", totalEnabled)
+        put("liveNotif", liveNotificationEnabled)
+        put("overdueAlert", overdueAlertEnabled)
+    }
+
+    companion object {
+        fun fromLegacyJson(obj: JSONObject?, fallback: WidgetConfig = WidgetConfig()): WidgetConfig? {
+            if (obj == null) return null
+            val hasAny = obj.has("bg") || obj.has("fg") || obj.has("ic") ||
+                obj.has("label") || obj.has("on") || obj.has("total") ||
+                obj.has("liveNotif") || obj.has("overdueAlert")
+            if (!hasAny) return null
+            return fallback.copy(
+                bgStyle = if (obj.has("bg")) WidgetBgStyle.fromCode(obj.optInt("bg", fallback.bgStyle.code)) else fallback.bgStyle,
+                fgStyle = if (obj.has("fg")) WidgetFgStyle.fromCode(obj.optInt("fg", fallback.fgStyle.code)) else fallback.fgStyle,
+                iconStyle = if (obj.has("ic")) WidgetIconStyle.fromCode(obj.optInt("ic", fallback.iconStyle.code)) else fallback.iconStyle,
+                showLabels = if (obj.has("label")) obj.optBoolean("label", fallback.showLabels) else fallback.showLabels,
+                workEnabled = if (obj.has("on")) obj.optBoolean("on", fallback.workEnabled) else fallback.workEnabled,
+                totalEnabled = if (obj.has("total")) obj.optBoolean("total", fallback.totalEnabled) else fallback.totalEnabled,
+                liveNotificationEnabled = if (obj.has("liveNotif")) obj.optBoolean("liveNotif", fallback.liveNotificationEnabled) else fallback.liveNotificationEnabled,
+                overdueAlertEnabled = if (obj.has("overdueAlert")) obj.optBoolean("overdueAlert", fallback.overdueAlertEnabled) else fallback.overdueAlertEnabled
+            )
+        }
+
+        fun parseFromBackupJson(plainJson: String, fallback: WidgetConfig = WidgetConfig()): WidgetConfig? {
+            val root = runCatching { JSONObject(plainJson.removePrefix("\uFEFF")) }.getOrNull() ?: return null
+            val prefs = root.optJSONObject("prefs") ?: return null
+            return fromLegacyJson(prefs.optJSONObject("wg"), fallback)
+        }
+
+        fun injectIntoRootJson(root: JSONObject, config: WidgetConfig) {
+            val prefs = root.optJSONObject("prefs") ?: JSONObject().also { root.put("prefs", it) }
+            prefs.put("wg", config.toLegacyJson())
+        }
+    }
+}
 
 enum class ShortcutKind(val id: String, val action: String, val key: String, val shortLabel: String, val longLabel: String) {
     CLOCK_IN("sc_in", "az.pdr.earning.SC_IN", "in", "دخول", "تسجيل دخول العمل"),

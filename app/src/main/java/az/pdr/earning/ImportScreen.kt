@@ -111,16 +111,22 @@ fun ImportScreen(
                     repo.updateSettings { finalSettings }
                     finalSettings to Backup.summarize(repo.loadSnapshot()!!)
                 }
-            }.onSuccess { (finalSettings, summary) ->
+                }.onSuccess { (finalSettings, summary) ->
                 saved = summary
                 file = null
                 appPrefs?.applyFromSettings(finalSettings)
+                val wgRestored = WidgetConfig.parseFromBackupJson(snapshot.header, WidgetPrefs(context).loadConfig())
+                if (wgRestored != null) {
+                    WidgetPrefs(context).saveConfig(wgRestored)
+                }
+                WidgetUpdater.syncFromRoom(context)
                 onDataChanged()
                 val matches = summary == Backup.summarize(snapshot)
                 val appearanceNote = if (legacyFields.isNotEmpty()) {
                     " واستُوردت إعدادات المظهر تلقائياً (${legacyFields.joinToString("، ")})."
                 } else ""
-                message = if (matches) "حُفظت البيانات (مع نسخة أمان قبل الاستبدال)، والمحفوظ يطابق الملف.$appearanceNote"
+                val widgetNote = if (wgRestored != null) " وإعدادات الودجت." else ""
+                message = if (matches) "حُفظت البيانات (مع نسخة أمان قبل الاستبدال)، والمحفوظ يطابق الملف.$appearanceNote$widgetNote"
                 else "تنبيه: المحفوظ لا يطابق الملف. راجع الأرقام."
                 messageIsError = !matches
             }.onFailure {

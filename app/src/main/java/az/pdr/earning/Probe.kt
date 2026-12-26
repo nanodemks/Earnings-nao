@@ -30,6 +30,11 @@ object Probe {
     private const val K_SKIP_KEYS = "wf_skip_keys"
     private const val K_LAST_NOTIF_KEY = "wf_last_notif_key"
     private const val K_OPEN_EVT_ID = "wf_open_event_id"
+    private const val K_ASKED_IN = "wf_asked_in"
+    private const val K_ASKED_OUT = "wf_asked_out"
+    private const val K_LAST_CB_T = "wf_cb_t"
+    private const val K_LAST_CB_SRC = "wf_cb_n"
+    private const val K_LAST_START_T = "wf_start_t"
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("probe", Context.MODE_PRIVATE)
     private fun legacySet(c: Context, key: String): Set<String> = prefs(c).getStringSet(key, emptySet()) ?: emptySet()
@@ -49,6 +54,16 @@ object Probe {
     fun log(c: Context): String = prefs(c).getString("log", "") ?: ""
 
     fun lastCheckTime(c: Context): Long = prefs(c).getLong("last_check_t", 0L)
+
+    fun lastCallbackTime(c: Context): Long = prefs(c).getLong(K_LAST_CB_T, 0L)
+
+    fun lastCallbackSource(c: Context): String = prefs(c).getString(K_LAST_CB_SRC, "").orEmpty()
+
+    fun lastStartTime(c: Context): Long = prefs(c).getLong(K_LAST_START_T, 0L)
+
+    fun recordStart(c: Context) {
+        prefs(c).edit().putLong(K_LAST_START_T, System.currentTimeMillis()).apply()
+    }
 
     fun workNetworks(c: Context): List<SavedWorkNetwork> {
         migrateLegacyNetworksIfNeeded(c)
@@ -189,6 +204,24 @@ object Probe {
         prefs(c).edit().putString(K_LAST_NOTIF_KEY, key).apply()
     }
 
+    fun askedInKeys(c: Context): Set<String> = prefs(c).getStringSet(K_ASKED_IN, emptySet())?.toSet() ?: emptySet()
+
+    @Synchronized
+    fun markAskedIn(c: Context, key: String) {
+        if (key.isBlank()) return
+        val next = (askedInKeys(c) + key).toList().takeLast(60).toSet()
+        prefs(c).edit().putStringSet(K_ASKED_IN, next).apply()
+    }
+
+    fun askedOutKeys(c: Context): Set<String> = prefs(c).getStringSet(K_ASKED_OUT, emptySet())?.toSet() ?: emptySet()
+
+    @Synchronized
+    fun markAskedOut(c: Context, key: String) {
+        if (key.isBlank()) return
+        val next = (askedOutKeys(c) + key).toList().takeLast(60).toSet()
+        prefs(c).edit().putStringSet(K_ASKED_OUT, next).apply()
+    }
+
     fun sessions(c: Context, nowMs: Long = System.currentTimeMillis()): List<WifiSession> =
         WifiLogic.pairAndMergeSessions(events(c), workIds(c), nowMs)
 
@@ -240,7 +273,14 @@ object Probe {
     @Synchronized
     fun check(c: Context, source: String, skip: Network? = null): Boolean {
         val nowMs = System.currentTimeMillis()
-        prefs(c).edit().putLong("last_check_t", nowMs).apply()
+        val edit = prefs(c).edit().putLong("last_check_t", nowMs)
+        if (source == "اتصال" || source == "انقطاع") {
+            edit.putLong(K_LAST_CB_T, nowMs).putString(K_LAST_CB_SRC, source)
+        }
+        if (source == "فتح" || source == "تشغيل") {
+            edit.putLong(K_LAST_START_T, nowMs)
+        }
+        edit.apply()
 
         val p = read(c, skip)
         val name = if (p == null) NO_NAME else ssid(c)
@@ -272,7 +312,8 @@ object Probe {
         }
 
         if (isTrackingEnabled(c)) {
-            if (wasWork && !atWork && openEvtId.isNotBlank()) {
+            val captureUnknown = !isRootEnabled(c) && p != null && !atWork
+            if ((wasWork || openEvtId == NO_NAME) && !atWork && !captureUnknown && openEvtId.isNotBlank()) {
                 appendEvent(c, WifiEvent(tMs = nowMs, connected = false, networkId = openEvtId))
                 prefs(c).edit().remove(K_OPEN_EVT_ID).apply()
             }
@@ -282,6 +323,12 @@ object Probe {
                 }
                 appendEvent(c, WifiEvent(tMs = nowMs, connected = true, networkId = netId, networkLabel = netLabel))
                 prefs(c).edit().putString(K_OPEN_EVT_ID, netId).apply()
+            } else if (captureUnknown && openEvtId != NO_NAME) {
+                if (openEvtId.isNotBlank()) {
+                    appendEvent(c, WifiEvent(tMs = nowMs, connected = false, networkId = openEvtId))
+                }
+                appendEvent(c, WifiEvent(tMs = nowMs, connected = true, networkId = NO_NAME, networkLabel = "شبكة غير محدّدة"))
+                prefs(c).edit().putString(K_OPEN_EVT_ID, NO_NAME).apply()
             }
         }
 

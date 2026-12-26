@@ -58,6 +58,10 @@ fun RecordSheet(
     onChanged: () -> Unit,
     initialDate: LocalDate? = null,
     initialType: Int? = null,
+    initialStart: String? = null,
+    initialEnd: String? = null,
+    initialBreakMins: Int? = null,
+    onSaved: (() -> Unit)? = null,
     showRemote: Boolean = true,
     showCredit: Boolean = true,
     showBreak: Boolean = true
@@ -69,7 +73,7 @@ fun RecordSheet(
     val over = shift != null && opened - shift.began() > 24 * 3_600_000L
     val today = LocalDate.now()
 
-    val saveKey = "${edit?.n ?: -1L}_${shift?.date ?: "none"}_${initialDate?.toString() ?: "none"}"
+    val saveKey = "${edit?.n ?: -1L}_${shift?.date ?: "none"}_${initialDate?.toString() ?: "none"}_${initialStart ?: ""}_${initialEnd ?: ""}_${initialBreakMins ?: -1}"
     val defaultNewType = when {
         initialType != null -> initialType
         showCredit -> 0
@@ -108,18 +112,18 @@ fun RecordSheet(
             else ""
         )
     }
-    var from by rememberSaveable(saveKey) { mutableStateOf(digits(shift?.start ?: edit?.startTime ?: "")) }
+    var from by rememberSaveable(saveKey) { mutableStateOf(digits(initialStart ?: shift?.start ?: edit?.startTime ?: "")) }
     var to by rememberSaveable(saveKey) {
         mutableStateOf(
             digits(
-                if (shift != null) {
+                initialEnd ?: if (shift != null) {
                     if (over) "" else clock(LocalTime.now().toSecondOfDay() / 60)
                 } else edit?.endTime ?: ""
             )
         )
     }
     var brk by rememberSaveable(saveKey) {
-        mutableStateOf((shift?.breakMins(opened) ?: edit?.brk ?: 0.0).toInt().takeIf { it > 0 }?.toString() ?: "")
+        mutableStateOf((initialBreakMins?.toDouble() ?: shift?.breakMins(opened) ?: edit?.brk ?: 0.0).toInt().takeIf { it > 0 }?.toString() ?: "")
     }
     var note by rememberSaveable(saveKey) { mutableStateOf(edit?.note ?: "") }
     var field by rememberSaveable(saveKey) { mutableIntStateOf(if (shift != null) 1 else 0) }
@@ -201,6 +205,7 @@ fun RecordSheet(
             runCatching { withContext(Dispatchers.IO) { Store.put(context, row) } }
                 .onSuccess { id ->
                     if (shift != null) shifts.put(null)
+                    onSaved?.invoke()
                     onClose()
                     onChanged()
                     shifts.undo = Undo(message) {

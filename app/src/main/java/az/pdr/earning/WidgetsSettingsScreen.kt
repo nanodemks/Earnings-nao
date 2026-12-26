@@ -250,7 +250,16 @@ fun WidgetsSettingsScreen(
                 subtitle = "يشمل تأكيد الضغطتين للدخول والخروج معاً",
                 checked = config.workEnabled,
                 tag = "toggle_widget_work",
-                onCheckedChange = { checked -> updateConfig { it.copy(workEnabled = checked) } }
+                onCheckedChange = { checked ->
+                    updateConfig { it.copy(workEnabled = checked) }
+                    if (!checked && shifts.shift != null) {
+                        Toast.makeText(
+                            context,
+                            "الودجت معطّل. دخولك الجاري محفوظ، اخرج من التطبيق.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             )
             HorizontalDivider(color = p.line)
             SettingsToggleRow(
