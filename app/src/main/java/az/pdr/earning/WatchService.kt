@@ -1,9 +1,6 @@
 package az.pdr.earning
 
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -18,9 +15,6 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 
-private const val CHANNEL = "watch"
-private const val ID = 1
-
 class WatchService : Service() {
     private val thread = HandlerThread("watch")
     private lateinit var handler: Handler
@@ -34,10 +28,14 @@ class WatchService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "تتبع الواي فاي", NotificationManager.IMPORTANCE_LOW)
+        ShiftNotificationManager.ensureChannels(this)
+        val initialShift = WidgetPrefs(this).loadCache().toShiftOrNull()
+        val initialWifi = Probe.statusText(this).ifEmpty { "جارٍ الفحص" }
+        startForeground(
+            ShiftNotificationManager.NOTIF_ID_ACTIVE,
+            ShiftNotificationManager.buildUnifiedNotification(this, initialShift, initialWifi),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         )
-        startForeground(ID, notification("جارٍ الفحص"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         thread.start()
         handler = Handler(thread.looper)
         Probe.note(this, "بدأت الخدمة")
@@ -58,6 +56,12 @@ class WatchService : Service() {
     override fun onDestroy() {
         runCatching { connectivity.unregisterNetworkCallback(callback) }
         thread.quitSafely()
+        if (!Probe.isTrackingEnabled(this)) {
+            val cache = WidgetPrefs(this).loadCache()
+            if (cache.toShiftOrNull() == null) {
+                getSystemService(NotificationManager::class.java)?.cancel(ShiftNotificationManager.NOTIF_ID_ACTIVE)
+            }
+        }
         super.onDestroy()
     }
 
@@ -68,28 +72,14 @@ class WatchService : Service() {
             stopSelf()
             return
         }
-        val text = if (Probe.check(this, source, skip)) "على شبكة العمل" else "خارج العمل"
-        if (text == shown) return
-        shown = text
-        getSystemService(NotificationManager::class.java).notify(ID, notification(text))
+        val wifiText = if (Probe.check(this, source, skip)) "على شبكة العمل" else "خارج العمل"
+        val cache = WidgetPrefs(this).loadCache()
+        val shift = cache.toShiftOrNull()
+        val key = "$wifiText|${shift?.date}_${shift?.start}|${shift?.breakAt}"
+        if (key == shown) return
+        shown = key
+        ShiftNotificationManager.sync(this, shift, cache.alertHours, wifiText)
     }
-
-    private fun notification(text: String) = Notification.Builder(this, CHANNEL)
-        .setSmallIcon(R.drawable.ic_notif_shift)
-        .setContentTitle(text)
-        .setOngoing(true)
-        .setOnlyAlertOnce(true)
-        .setContentIntent(
-            PendingIntent.getActivity(
-                this,
-                0,
-                Intent(this, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        )
-        .build()
 
     companion object {
         fun start(c: Context, source: String) {

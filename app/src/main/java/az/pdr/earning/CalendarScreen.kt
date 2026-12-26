@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -37,23 +38,49 @@ fun CalendarScreen(
     onSelectTab: (NavTab) -> Unit
 ) {
     val p = LocalPalette.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
     val currentMonth = remember { YearMonth.from(today) }
     var activeMonth by remember { mutableStateOf(currentMonth) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
+    var wifiVersion by remember { mutableIntStateOf(0) }
 
     var editingRecord by remember { mutableStateOf<RecordRow?>(null) }
     var addingRecordDate by remember { mutableStateOf<LocalDate?>(null) }
     var addingRecordType by remember { mutableStateOf<Int?>(null) }
+    var addingStart by remember { mutableStateOf<String?>(null) }
+    var addingEnd by remember { mutableStateOf<String?>(null) }
+    var addingBreakMins by remember { mutableStateOf<Int?>(null) }
+    var pendingWifiDoneKeys by remember { mutableStateOf<List<String>>(emptyList()) }
     var editingJob by remember { mutableStateOf<JobRow?>(null) }
     var addingJobDate by remember { mutableStateOf<LocalDate?>(null) }
 
     val allRecords = remember(data) { data?.records.orEmpty() }
     val allJobs = remember(data) { data?.jobs.orEmpty() }
     val currency = data?.currency ?: "DH"
-    val monthData = remember(activeMonth, allRecords, allJobs, today) {
-        Analytics.calendarMonth(activeMonth, allRecords, allJobs, today)
+    val unloggedWifiByDate = remember(context, allRecords, wifiVersion) {
+        val nowMs = System.currentTimeMillis()
+        val workIds = Probe.workIds(context)
+        if (workIds.isEmpty()) emptyMap()
+        else {
+            val existingWorkDates = allRecords
+                .asSequence()
+                .filter { it.deletedAt == 0L && it.type == "work" && it.date.isNotBlank() }
+                .map { it.date }
+                .toSet()
+            WifiLogic.buildUnloggedDaysByDate(
+                sessions = Probe.sessions(context, nowMs),
+                workIds = workIds,
+                existingWorkDates = existingWorkDates,
+                doneKeys = Probe.doneKeys(context),
+                skippedKeys = Probe.skippedKeys(context),
+                nowMs = nowMs
+            )
+        }
+    }
+    val monthData = remember(activeMonth, allRecords, allJobs, today, unloggedWifiByDate) {
+        Analytics.calendarMonth(activeMonth, allRecords, allJobs, today, unloggedWifiByDate)
     }
 
     Scaffold(
@@ -190,13 +217,16 @@ fun CalendarScreen(
 
                         Row(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             LegendItem("ساعات", p.green)
                             LegendItem("عن بعد", p.ink)
                             LegendItem("كريدي", p.red)
                             LegendItem("عناصر", p.amber)
+                            if (monthData.unloggedWifiCount > 0 || Probe.isTrackingEnabled(context)) {
+                                LegendItem("بلا تسجيل", p.warnInk)
+                            }
                         }
 
                         Row(
@@ -222,6 +252,15 @@ fun CalendarScreen(
                                 color = p.sub
                             )
                         }
+                        if (monthData.unloggedWifiCount > 0) {
+                            Text(
+                                "أيام التقطها الواي فاي بلا تسجيل: ${ltr("${monthData.unloggedWifiCount}")}",
+                                Modifier.fillMaxWidth().testTag("calendar_unlogged_wifi_count"),
+                                textAlign = TextAlign.Center,
+                                style = AppType.Label.tabular().copy(fontWeight = FontWeight.Bold),
+                                color = p.warnInk
+                            )
+                        }
                     }
                 }
             }
@@ -236,10 +275,12 @@ fun CalendarScreen(
         val dayJobs = remember(allJobs, dateKey) {
             allJobs.filter { it.deletedAt == 0L && it.date == dateKey }.sortedWith(compareBy({ it.t }, { it.oldId }))
         }
+        val dayWifi = unloggedWifiByDate[dateKey]
         DayDetailSheet(
             date = picked,
             records = dayRecords,
             jobs = if (appPrefs.featureItems) dayJobs else emptyList(),
+            unloggedWifi = dayWifi,
             currency = currency,
             showItems = appPrefs.featureItems,
             showRemote = appPrefs.featureRemote,
@@ -255,12 +296,29 @@ fun CalendarScreen(
             },
             onQuickAddRecord = { type ->
                 selectedDate = null
+                addingStart = null
+                addingEnd = null
+                addingBreakMins = null
+                pendingWifiDoneKeys = emptyList()
                 addingRecordDate = picked
                 addingRecordType = type
             },
             onQuickAddJob = {
                 selectedDate = null
                 addingJobDate = picked
+            },
+            onAddFromWifi = { sug ->
+                selectedDate = null
+                addingRecordDate = picked
+                addingRecordType = 1
+                addingStart = WifiLogic.formatHm(sug.mergedStartMs)
+                addingEnd = WifiLogic.formatHm(sug.mergedEndMs)
+                addingBreakMins = sug.mergedBreakMins.takeIf { it > 0 }
+                pendingWifiDoneKeys = sug.mergedKeys
+            },
+            onSkipWifi = { sug ->
+                Probe.markSkipped(context, sug.mergedKeys)
+                wifiVersion++
             }
         )
     }
@@ -276,11 +334,25 @@ fun CalendarScreen(
             onClose = {
                 addingRecordDate = null
                 addingRecordType = null
+                addingStart = null
+                addingEnd = null
+                addingBreakMins = null
+                pendingWifiDoneKeys = emptyList()
                 editingRecord = null
             },
             onChanged = onDataChanged,
             initialDate = addingRecordDate,
             initialType = addingRecordType,
+            initialStart = addingStart,
+            initialEnd = addingEnd,
+            initialBreakMins = addingBreakMins,
+            onSaved = {
+                if (pendingWifiDoneKeys.isNotEmpty()) {
+                    Probe.markDone(context, pendingWifiDoneKeys)
+                    pendingWifiDoneKeys = emptyList()
+                    wifiVersion++
+                }
+            },
             showRemote = appPrefs.featureRemote,
             showCredit = appPrefs.featureCredit,
             showBreak = appPrefs.featureBreak
@@ -310,14 +382,17 @@ private fun CalendarCell(
     onClick: () -> Unit
 ) {
     val p = LocalPalette.current
+    val hasUnlogged = cell.unloggedWifi != null
     val bg = when {
         cell.hourlyMinutes > 0 -> p.tint
         cell.hasRemote -> p.chip
         cell.hasAdvance -> p.warn
+        hasUnlogged -> p.warn
         else -> Color.Transparent
     }
     val borderColor = when {
         cell.isToday -> p.green
+        hasUnlogged && cell.hourlyMinutes == 0 && !cell.hasRemote -> p.warnInk.copy(alpha = 0.65f)
         cell.hourlyMinutes > 0 || cell.hasRemote || cell.hasAdvance -> p.line
         else -> Color.Transparent
     }
@@ -327,6 +402,10 @@ private fun CalendarCell(
         if (cell.hasRemote) append("، عن بعد")
         if (cell.hasAdvance) append("، كريدي")
         if (cell.jobsCount > 0) append("، ${cell.jobsCount} عناصر")
+        cell.unloggedWifi?.let { sug ->
+            val mins = ((sug.mergedEndMs - sug.mergedStartMs).coerceAtLeast(0L) / 60_000L).toInt() - sug.mergedBreakMins
+            append("، يوم بلا تسجيل، واي فاي ${WifiLogic.formatDuration(mins.coerceAtLeast(0))}")
+        }
     }
 
     Column(
@@ -349,10 +428,10 @@ private fun CalendarCell(
             Text(
                 "${cell.dayOfMonth}",
                 style = AppType.Label.tabular().copy(
-                    fontWeight = if (cell.isToday || cell.hourlyMinutes > 0) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = if (cell.isToday || cell.hourlyMinutes > 0 || hasUnlogged) FontWeight.Bold else FontWeight.Normal,
                     fontSize = 12.sp
                 ),
-                color = if (cell.isToday) p.money else p.ink
+                color = if (cell.isToday) p.money else if (hasUnlogged && cell.hourlyMinutes == 0 && !cell.hasRemote) p.warnInk else p.ink
             )
             if (cell.jobsCount > 0) {
                 Box(
@@ -384,6 +463,12 @@ private fun CalendarCell(
                 color = p.red,
                 maxLines = 1
             )
+            hasUnlogged -> Text(
+                "واي فاي",
+                style = AppType.Label.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                color = p.warnInk,
+                maxLines = 1
+            )
             else -> Spacer(Modifier.height(12.dp))
         }
 
@@ -397,6 +482,9 @@ private fun CalendarCell(
             }
             if (cell.hasAdvance && (cell.hourlyMinutes > 0 || cell.hasRemote)) {
                 Box(Modifier.size(5.dp).background(p.red, CircleShape))
+            }
+            if (hasUnlogged && cell.hasAdvance) {
+                Box(Modifier.size(5.dp).background(p.warnInk, CircleShape))
             }
         }
     }
@@ -431,6 +519,7 @@ private fun DayDetailSheet(
     date: LocalDate,
     records: List<RecordRow>,
     jobs: List<JobRow>,
+    unloggedWifi: WifiDaySuggestion?,
     currency: String,
     showItems: Boolean,
     showRemote: Boolean,
@@ -439,7 +528,9 @@ private fun DayDetailSheet(
     onEditRecord: (RecordRow) -> Unit,
     onEditJob: (JobRow) -> Unit,
     onQuickAddRecord: (Int) -> Unit,
-    onQuickAddJob: () -> Unit
+    onQuickAddJob: () -> Unit,
+    onAddFromWifi: (WifiDaySuggestion) -> Unit,
+    onSkipWifi: (WifiDaySuggestion) -> Unit
 ) {
     val p = LocalPalette.current
     val dayWage = remember(records) { Money.workTotalCents(records) }
@@ -474,6 +565,84 @@ private fun DayDetailSheet(
                     modifier = Modifier.semantics { contentDescription = "إغلاق" }
                 ) {
                     Glyph(IconPaths.Close, size = 18.dp, color = p.sub)
+                }
+            }
+
+            if (unloggedWifi != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = p.warn,
+                    contentColor = p.warnInk,
+                    border = BorderStroke(1.dp, p.warnInk.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Glyph(IconPaths.Wifi, size = 18.dp, color = p.warnInk)
+                            Text(
+                                "يوم بلا تسجيل · جلسات واي فاي",
+                                style = AppType.Section.copy(fontSize = 14.sp),
+                                color = p.warnInk
+                            )
+                        }
+                        unloggedWifi.sessions.forEach { s ->
+                            val endMs = s.endMs ?: s.startMs
+                            val dur = WifiLogic.formatDuration(s.durationMins(endMs))
+                            val netLabel = Jobs.isoName(s.networkLabel.ifBlank { "شبكة العمل" })
+                            Text(
+                                "${ltr("${WifiLogic.formatHm(s.startMs)} – ${WifiLogic.formatHm(endMs)}")} · $dur · $netLabel",
+                                style = AppType.Label.tabular(),
+                                color = p.warnInk
+                            )
+                        }
+                        if (unloggedWifi.canMerge && unloggedWifi.mergedBreakMins > 0) {
+                            Text(
+                                "استراحة محسوبة بين الجلسات: ${WifiLogic.formatDuration(unloggedWifi.mergedBreakMins)}",
+                                style = AppType.Label.tabular(),
+                                color = p.warnInk
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Tap(
+                                onClick = { onAddFromWifi(unloggedWifi) },
+                                color = p.green,
+                                ink = p.onGreen,
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .testTag("calendar_wifi_add_record")
+                            ) {
+                                Text(
+                                    "إضافة سجل من هذه الأوقات",
+                                    style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Tap(
+                                onClick = { onSkipWifi(unloggedWifi) },
+                                color = p.card,
+                                ink = p.ink,
+                                modifier = Modifier
+                                    .weight(0.8f)
+                                    .testTag("calendar_wifi_skip_day")
+                            ) {
+                                Text(
+                                    "تخطي اليوم",
+                                    style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

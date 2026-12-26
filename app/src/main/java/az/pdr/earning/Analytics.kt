@@ -78,7 +78,8 @@ data class CalendarDayCell(
     val hasAdvance: Boolean,
     val jobsCount: Int,
     val isToday: Boolean,
-    val isPast: Boolean
+    val isPast: Boolean,
+    val unloggedWifi: WifiDaySuggestion? = null
 )
 
 data class CalendarMonth(
@@ -86,7 +87,8 @@ data class CalendarMonth(
     val leadingBlanks: Int,
     val days: List<CalendarDayCell>,
     val stats: PeriodStats,
-    val totalJobsCount: Int
+    val totalJobsCount: Int,
+    val unloggedWifiCount: Int = 0
 )
 
 data class BreakdownRow(
@@ -327,7 +329,8 @@ object Analytics {
         yearMonth: YearMonth,
         allRecords: List<RecordRow>,
         allJobs: List<JobRow>,
-        today: LocalDate = LocalDate.now()
+        today: LocalDate = LocalDate.now(),
+        unloggedWifiByDate: Map<String, WifiDaySuggestion> = emptyMap()
     ): CalendarMonth {
         val prefix = yearMonth.toString()
         val monthRecords = allRecords.filter { it.deletedAt == 0L && it.date.startsWith(prefix) }
@@ -343,6 +346,8 @@ object Analytics {
                 .filter { it.type == "work" && !it.remote }
                 .sumOf { it.mins }
                 .roundToInt()
+            val hasWorkRecord = list.any { it.type == "work" }
+            val unlogged = if (!hasWorkRecord) unloggedWifiByDate[key] else null
             CalendarDayCell(
                 date = key,
                 dayOfMonth = dom,
@@ -351,7 +356,8 @@ object Analytics {
                 hasAdvance = list.any { it.type != "work" },
                 jobsCount = jobsByDate[key]?.size ?: 0,
                 isToday = d == today,
-                isPast = d.isBefore(today)
+                isPast = d.isBefore(today),
+                unloggedWifi = unlogged
             )
         }
         return CalendarMonth(
@@ -359,7 +365,8 @@ object Analytics {
             leadingBlanks = leadingBlanks,
             days = days,
             stats = periodStats(monthRecords),
-            totalJobsCount = monthJobs.size
+            totalJobsCount = monthJobs.size,
+            unloggedWifiCount = days.count { it.unloggedWifi != null }
         )
     }
 

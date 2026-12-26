@@ -9,4 +9,5 @@
     <string name="widget_item_desc">فتح نافذة إضافة عنصر عمل جديد مباشرة</string>
     <string name="widget_combo_label">دخول وعنصر</string>
     <string name="widget_combo_desc">دخول وخروج العمل مع زر إضافة عنصر جديد</string>
+    <string name="tile_work_label">دخول / خروج</string>
 </resources>

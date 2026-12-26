@@ -376,6 +376,55 @@ object WifiLogic {
             }
     }
 
+    fun buildUnloggedDaysByDate(
+        sessions: List<WifiSession>,
+        workIds: Set<String>,
+        existingWorkDates: Set<String>,
+        doneKeys: Set<String>,
+        skippedKeys: Set<String>,
+        nowMs: Long,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Map<String, WifiDaySuggestion> {
+        val byDay = sessions
+            .filter { isWorkId(it.networkId, workIds) }
+            .groupBy { formatYmd(it.startMs, zoneId) }
+
+        val result = linkedMapOf<String, WifiDaySuggestion>()
+        for ((day, list) in byDay) {
+            if (day in existingWorkDates) continue
+            // Exclude days that still have an open or pending session
+            if (list.any { it.open || it.pending || it.endMs == null }) continue
+            val eligible = list
+                .filter { s ->
+                    s.durationMins(nowMs) >= 1 &&
+                        !isDoneOrSkipped(s, doneKeys) &&
+                        !isDoneOrSkipped(s, skippedKeys)
+                }
+                .sortedBy { it.startMs }
+            if (eligible.isEmpty()) continue
+            val canMerge = eligible.size >= 2
+            val breakMins = if (canMerge) {
+                var totalBreakMs = 0L
+                for (i in 1 until eligible.size) {
+                    val prevEnd = eligible[i - 1].endMs ?: continue
+                    totalBreakMs += (eligible[i].startMs - prevEnd).coerceAtLeast(0L)
+                }
+                (totalBreakMs / 60_000.0).roundToInt()
+            } else 0
+            result[day] = WifiDaySuggestion(
+                date = day,
+                sessions = eligible,
+                hasExistingRecord = false,
+                canMerge = canMerge,
+                mergedStartMs = eligible.first().startMs,
+                mergedEndMs = eligible.last().endMs ?: eligible.first().startMs,
+                mergedBreakMins = breakMins,
+                mergedKeys = eligible.flatMap { it.keys }
+            )
+        }
+        return result
+    }
+
     fun pendingCount(
         sessions: List<WifiSession>,
         workIds: Set<String>,

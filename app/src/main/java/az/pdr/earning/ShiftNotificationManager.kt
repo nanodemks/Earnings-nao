@@ -11,18 +11,80 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.os.Build
-import android.widget.Toast
+import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+data class UnifiedNotificationContent(
+    val title: String,
+    val text: String,
+    val usesChronometer: Boolean,
+    val shortCriticalText: String?,
+    val requestPromoted: Boolean,
+    val showActions: Boolean
+)
+
+object ShiftNotificationLogic {
+    fun buildContent(
+        shift: Shift?,
+        wifiStatus: String,
+        nowMs: Long,
+        confirming: Boolean,
+        liveShiftEnabled: Boolean
+    ): UnifiedNotificationContent {
+        val cleanWifi = wifiStatus.trim()
+        if (shift == null || !liveShiftEnabled) {
+            return UnifiedNotificationContent(
+                title = cleanWifi.ifEmpty { "جارٍ الفحص" },
+                text = "تتبع شبكة العمل نشط",
+                usesChronometer = false,
+                shortCriticalText = null,
+                requestPromoted = false,
+                showActions = false
+            )
+        }
+
+        val onBreak = shift.breakAt > 0L
+        val netText = WidgetLogic.formatNetDuration(shift, nowMs)
+        val wifiSuffix = if (cleanWifi.isNotEmpty()) " · $cleanWifi" else ""
+
+        return when {
+            confirming -> UnifiedNotificationContent(
+                title = "تأكيد تسجيل الخروج؟",
+                text = "اضغط «تأكيد الخروج» لإنهاء الوردية ($netText)$wifiSuffix",
+                usesChronometer = false,
+                shortCriticalText = "تأكيد؟",
+                requestPromoted = true,
+                showActions = true
+            )
+            onBreak -> UnifiedNotificationContent(
+                title = "استراحة جارية · صافي $netText",
+                text = "بدأ العمل ${shift.start}$wifiSuffix",
+                usesChronometer = false,
+                shortCriticalText = "استراحة",
+                requestPromoted = true,
+                showActions = true
+            )
+            else -> UnifiedNotificationContent(
+                title = "الوردية جارية · دخلت ${shift.start}",
+                text = if (cleanWifi.isNotEmpty()) "عدّاد وقت العمل الصافي · $cleanWifi" else "عدّاد وقت العمل الصافي",
+                usesChronometer = true,
+                shortCriticalText = null,
+                requestPromoted = true,
+                showActions = true
+            )
+        }
+    }
+}
+
 object ShiftNotificationManager {
-    private const val CHANNEL_ACTIVE = "shift_active"
+    const val CHANNEL_ACTIVE = "shift_active"
     private const val CHANNEL_ALERT = "shift_alert"
-    private const val NOTIF_ID_ACTIVE = 4101
+    const val NOTIF_ID_ACTIVE = 4101
     private const val NOTIF_ID_OVERDUE = 4102
+    private const val LEGACY_WATCH_NOTIF_ID = 1
 
     const val ACTION_NOTIF_ARM_OUT = "az.pdr.earning.NOTIF_ARM_OUT"
     const val ACTION_NOTIF_CONFIRM_OUT = "az.pdr.earning.NOTIF_CONFIRM_OUT"
@@ -44,10 +106,10 @@ object ShiftNotificationManager {
             nm.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ACTIVE,
-                    "الوردية الجارية",
+                    "الوردية الجارية وتتبع الواي فاي",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "يعرض عدّاد وقت العمل الصافي مع زر تسجيل الخروج."
+                    description = "إشعار موحد يعرض حالة شبكة العمل وعدّاد الوردية مع زر تسجيل الخروج."
                     setShowBadge(false)
                     enableVibration(false)
                     setSound(null, null)
@@ -70,33 +132,102 @@ object ShiftNotificationManager {
     fun hasPermission(context: Context): Boolean =
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    fun sync(context: Context, shift: Shift?, alertHours: Int) {
+    fun canPostPromoted(context: Context): Boolean {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        return runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
+    }
+
+    fun openPromotionSettings(context: Context): Boolean {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun buildUnifiedNotification(
+        context: Context,
+        shift: Shift?,
+        wifiStatus: String = Probe.statusText(context),
+        nowMs: Long = System.currentTimeMillis()
+    ): Notification {
+        val app = context.applicationContext
+        ensureChannels(app)
+        val wp = WidgetPrefs(app)
+        val cfg = wp.loadConfig()
+        val confirming = shift != null && WidgetLogic.isNotifConfirming(wp.notifConfirmAtMs(), nowMs)
+        return buildUnifiedNotificationInternal(
+            app = app,
+            wp = wp,
+            shift = shift,
+            wifiStatus = wifiStatus,
+            nowMs = nowMs,
+            confirming = confirming,
+            liveShiftEnabled = cfg.liveNotificationEnabled
+        )
+    }
+
+    fun sync(context: Context, shift: Shift?, alertHours: Int, wifiStatus: String? = null) {
         val app = context.applicationContext
         val wp = WidgetPrefs(app)
         val cfg = wp.loadConfig()
         val nm = app.getSystemService(NotificationManager::class.java) ?: return
         ensureChannels(app)
+        nm.cancel(LEGACY_WATCH_NOTIF_ID)
+
+        val nowMs = System.currentTimeMillis()
+        val trackingOn = Probe.isTrackingEnabled(app)
+        val effectiveWifi = wifiStatus ?: Probe.statusText(app)
 
         if (shift == null) {
             wp.setNotifConfirmAtMs(0L)
             wp.setLastOverdueAlertShiftKey("")
-            nm.cancel(NOTIF_ID_ACTIVE)
             nm.cancel(NOTIF_ID_OVERDUE)
             cancelPendingIntent(app, ACTION_OVERDUE_ALARM, REQ_OVERDUE)
             cancelPendingIntent(app, ACTION_NOTIF_CONFIRM_TIMEOUT, REQ_TIMEOUT)
+            if (trackingOn && hasPermission(app)) {
+                nm.notify(
+                    NOTIF_ID_ACTIVE,
+                    buildUnifiedNotificationInternal(
+                        app = app,
+                        wp = wp,
+                        shift = null,
+                        wifiStatus = effectiveWifi,
+                        nowMs = nowMs,
+                        confirming = false,
+                        liveShiftEnabled = false
+                    )
+                )
+            } else if (!trackingOn) {
+                nm.cancel(NOTIF_ID_ACTIVE)
+            }
             return
         }
 
-        val nowMs = System.currentTimeMillis()
         val shiftKey = "${shift.date}_${shift.start}"
         val confirming = WidgetLogic.isNotifConfirming(wp.notifConfirmAtMs(), nowMs)
         if (!confirming && wp.notifConfirmAtMs() != 0L) {
             wp.setNotifConfirmAtMs(0L)
         }
 
-        if (cfg.liveNotificationEnabled && hasPermission(app)) {
-            nm.notify(NOTIF_ID_ACTIVE, buildActiveNotification(app, wp, shift, nowMs, confirming))
-        } else {
+        val shouldShowUnified = (cfg.liveNotificationEnabled || trackingOn) && hasPermission(app)
+        if (shouldShowUnified) {
+            nm.notify(
+                NOTIF_ID_ACTIVE,
+                buildUnifiedNotificationInternal(
+                    app = app,
+                    wp = wp,
+                    shift = shift,
+                    wifiStatus = effectiveWifi,
+                    nowMs = nowMs,
+                    confirming = confirming,
+                    liveShiftEnabled = cfg.liveNotificationEnabled
+                )
+            )
+        } else if (!trackingOn) {
             nm.cancel(NOTIF_ID_ACTIVE)
         }
 
@@ -153,40 +284,44 @@ object ShiftNotificationManager {
         }
     }
 
-    private fun buildActiveNotification(
-        context: Context,
+    private fun buildUnifiedNotificationInternal(
+        app: Context,
         wp: WidgetPrefs,
-        shift: Shift,
+        shift: Shift?,
+        wifiStatus: String,
         nowMs: Long,
-        confirming: Boolean
+        confirming: Boolean,
+        liveShiftEnabled: Boolean
     ): Notification {
-        val onBreak = shift.breakAt > 0L
-        val netText = WidgetLogic.formatNetDuration(shift, nowMs)
+        val content = ShiftNotificationLogic.buildContent(
+            shift = shift,
+            wifiStatus = wifiStatus,
+            nowMs = nowMs,
+            confirming = confirming,
+            liveShiftEnabled = liveShiftEnabled
+        )
         val accentArgb = AppColorPalette.parseHexColor(wp.loadCache().accentHex) ?: Color.parseColor("#2C6E69")
 
-        val title = when {
-            confirming -> "تأكيد تسجيل الخروج؟"
-            onBreak -> "استراحة جارية · صافي $netText"
-            else -> "الوردية جارية · دخلت ${shift.start}"
-        }
-        val text = when {
-            confirming -> "اضغط «تأكيد الخروج» لإنهاء الوردية وحفظها (${netText})."
-            onBreak -> "بدأ العمل عند ${shift.start} — العدّاد متوقف مؤقتاً."
-            else -> "عدّاد وقت العمل الصافي"
-        }
-
-        val builder = Notification.Builder(context, CHANNEL_ACTIVE)
+        val builder = Notification.Builder(app, CHANNEL_ACTIVE)
             .setSmallIcon(R.drawable.ic_notif_shift)
             .setColor(accentArgb)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setColorized(false)
+            .setContentTitle(content.title)
+            .setContentText(content.text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_STOPWATCH)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setContentIntent(openAppPendingIntent(context))
+            .setContentIntent(openAppPendingIntent(app))
 
-        if (!onBreak && !confirming) {
+        if (content.requestPromoted) {
+            builder.setCategory(Notification.CATEGORY_STOPWATCH)
+            builder.setRequestPromotedOngoing(true)
+        } else {
+            builder.setCategory(Notification.CATEGORY_SERVICE)
+            builder.setRequestPromotedOngoing(false)
+        }
+
+        if (content.usesChronometer && shift != null) {
             val baseWallMs = nowMs - (shift.netMins(nowMs).coerceAtLeast(0) * 60_000L)
             builder.setShowWhen(true)
             builder.setWhen(baseWallMs)
@@ -196,29 +331,35 @@ object ShiftNotificationManager {
             builder.setUsesChronometer(false)
         }
 
-        if (confirming) {
-            builder.addAction(
-                Notification.Action.Builder(
-                    null,
-                    "تأكيد الخروج",
-                    broadcastPendingIntent(context, wp, ACTION_NOTIF_CONFIRM_OUT, REQ_CONFIRM)
-                ).build()
-            )
-            builder.addAction(
-                Notification.Action.Builder(
-                    null,
-                    "إلغاء",
-                    broadcastPendingIntent(context, wp, ACTION_NOTIF_CANCEL_OUT, REQ_CANCEL)
-                ).build()
-            )
-        } else {
-            builder.addAction(
-                Notification.Action.Builder(
-                    null,
-                    "خروج",
-                    broadcastPendingIntent(context, wp, ACTION_NOTIF_ARM_OUT, REQ_ARM)
-                ).build()
-            )
+        if (!content.shortCriticalText.isNullOrBlank()) {
+            builder.setShortCriticalText(content.shortCriticalText)
+        }
+
+        if (content.showActions) {
+            if (confirming) {
+                builder.addAction(
+                    Notification.Action.Builder(
+                        null,
+                        "تأكيد الخروج",
+                        broadcastPendingIntent(app, wp, ACTION_NOTIF_CONFIRM_OUT, REQ_CONFIRM)
+                    ).build()
+                )
+                builder.addAction(
+                    Notification.Action.Builder(
+                        null,
+                        "إلغاء",
+                        broadcastPendingIntent(app, wp, ACTION_NOTIF_CANCEL_OUT, REQ_CANCEL)
+                    ).build()
+                )
+            } else {
+                builder.addAction(
+                    Notification.Action.Builder(
+                        null,
+                        "خروج",
+                        broadcastPendingIntent(app, wp, ACTION_NOTIF_ARM_OUT, REQ_ARM)
+                    ).build()
+                )
+            }
         }
 
         return builder.build()

@@ -308,6 +308,24 @@ class WidgetPrefs(context: Context) {
         prefs.edit().putLong(K_NOTIF_CONFIRM_AT, ms).commit()
     }
 
+    fun tileArmedAtMs(): Long = prefs.getLong(K_TILE_ARMED_AT, 0L)
+
+    fun tileArmedAction(): String = prefs.getString(K_TILE_ARMED_ACTION, "").orEmpty()
+
+    fun setTileArmed(action: String, atMs: Long) {
+        prefs.edit()
+            .putString(K_TILE_ARMED_ACTION, action)
+            .putLong(K_TILE_ARMED_AT, atMs)
+            .commit()
+    }
+
+    fun clearTileArmed() {
+        prefs.edit()
+            .putString(K_TILE_ARMED_ACTION, "")
+            .putLong(K_TILE_ARMED_AT, 0L)
+            .commit()
+    }
+
     fun lastOverdueAlertShiftKey(): String = prefs.getString(K_LAST_ALERT_SHIFT, "").orEmpty()
 
     fun setLastOverdueAlertShiftKey(key: String) {
@@ -366,6 +384,8 @@ class WidgetPrefs(context: Context) {
 
         private const val K_ARMED_AT = "armed_at_ms"
         private const val K_NOTIF_CONFIRM_AT = "notif_confirm_at_ms"
+        private const val K_TILE_ARMED_AT = "tile_armed_at_ms"
+        private const val K_TILE_ARMED_ACTION = "tile_armed_action"
         private const val K_LAST_ALERT_SHIFT = "last_overdue_shift"
         private const val K_SECRET_TOKEN = "secret_token"
         private const val K_PENDING_SC = "pending_shortcut"

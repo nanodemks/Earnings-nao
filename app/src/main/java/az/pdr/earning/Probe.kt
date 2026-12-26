@@ -65,6 +65,16 @@ object Probe {
         prefs(c).edit().putLong(K_LAST_START_T, System.currentTimeMillis()).apply()
     }
 
+    fun statusText(c: Context): String {
+        if (!isTrackingEnabled(c)) return ""
+        val s = prefs(c).getString("state", "").orEmpty()
+        return when {
+            s.startsWith("work|") -> "على شبكة العمل"
+            s.isEmpty() -> "جارٍ الفحص"
+            else -> "خارج العمل"
+        }
+    }
+
     fun workNetworks(c: Context): List<SavedWorkNetwork> {
         migrateLegacyNetworksIfNeeded(c)
         return WifiLogic.decodeNetworks(prefs(c).getString(K_NETWORKS, "").orEmpty())

@@ -217,6 +217,7 @@ object WidgetUpdater {
         refreshAll(app)
         ShiftNotificationManager.sync(app, shift, settings.alertHours)
         AppShortcutsManager.publish(app, settings.featureItems, settings.accentColorHex)
+        WorkTileService.requestUpdate(app)
     }
 
     fun scheduleArmRevert(context: Context, wp: WidgetPrefs) {

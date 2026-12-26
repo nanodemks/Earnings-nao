@@ -1,6 +1,7 @@
 package az.pdr.earning
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.widget.Toast
@@ -50,8 +51,20 @@ fun WidgetsSettingsScreen(
     val widgetPrefs = remember(context) { WidgetPrefs(context) }
     var config by remember { mutableStateOf(widgetPrefs.loadConfig()) }
     var notifGranted by remember { mutableStateOf(ShiftNotificationManager.hasPermission(context)) }
+    var promotedAllowed by remember { mutableStateOf(ShiftNotificationManager.canPostPromoted(context)) }
     // Interactive preview state: 0=idle, 1=arm in, 2=open, 3=arm out
     var previewPhase by remember { mutableIntStateOf(if (shifts.shift != null) 2 else 0) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                notifGranted = ShiftNotificationManager.hasPermission(context)
+                promotedAllowed = ShiftNotificationManager.canPostPromoted(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notifGranted = granted
@@ -213,13 +226,35 @@ fun WidgetsSettingsScreen(
 
         SettingsCard("إشعارات الوردية") {
             SettingsToggleRow(
-                title = "عدّاد الوردية الدائم",
-                subtitle = "إشعار صامت بعدّاد صافي الوقت وزر خروج مع تأكيد",
+                title = "عدّاد الوردية الموحّد",
+                subtitle = "إشعار واحد يجمع الواي فاي وعدّاد الوردية مع Live Update",
                 checked = config.liveNotificationEnabled,
                 tag = "toggle_live_notif",
                 onCheckedChange = { checked ->
                     updateConfig { it.copy(liveNotificationEnabled = checked) }
                     if (checked && !notifGranted) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            )
+            HorizontalDivider(color = p.line)
+            SettingsRow(
+                icon = IconPaths.Bell,
+                title = "شريحة Live Update",
+                subtitle = if (promotedAllowed) {
+                    "مفعّلة — تظهر شريحة العدّاد في شريط الحالة أثناء الوردية"
+                } else {
+                    "اضغط لفتح إعدادات السماح بالتحديثات المباشرة في النظام"
+                },
+                badge = if (promotedAllowed) "مفعّلة" else "إعداد",
+                tag = "open_live_update_settings",
+                onClick = {
+                    val opened = ShiftNotificationManager.openPromotionSettings(context)
+                    if (!opened) {
+                        Toast.makeText(
+                            context,
+                            "افتح إعدادات التطبيق ← الإشعارات لتفعيل التحديثات المباشرة",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
             )
             HorizontalDivider(color = p.line)
@@ -342,6 +377,27 @@ fun WidgetsSettingsScreen(
                     Text("المزدوج", style = AppType.Label.copy(fontWeight = FontWeight.Bold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+
+        SettingsCard("زر الإعدادات السريعة") {
+            SettingsRow(
+                icon = IconPaths.Briefcase,
+                title = "إضافة زر دخول / خروج للوحة العلوية",
+                subtitle = "يعمل بضغطتين للتأكيد لكل من الدخول والخروج",
+                badge = "إضافة",
+                tag = "add_qs_tile_button",
+                onClick = {
+                    WorkTileService.requestAddTile(context) { result ->
+                        val msg = when (result) {
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED -> "أُضيف زر دخول / خروج إلى الإعدادات السريعة"
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> "الزر مضاف بالفعل في الإعدادات السريعة"
+                            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> "لم يُضف الزر — يمكنك إضافته يدوياً من اللوحة العلوية"
+                            else -> "افتح لوحة الإعدادات السريعة ← تعديل وأضف زر دخول / خروج"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            )
         }
 
         SettingsCard("الأيقونة والاختصارات") {
