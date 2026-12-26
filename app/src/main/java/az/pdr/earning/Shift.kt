@@ -19,7 +19,11 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class Shift(val date: String, val start: String, val brk: Double = 0.0, val breakAt: Long = 0) {
     fun began() = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(start))
@@ -40,24 +44,28 @@ private fun timeNow() = clock(LocalTime.now().toSecondOfDay() / 60)
 class Undo(val text: String, val run: () -> Unit)
 
 class ShiftState(context: Context) {
-    private val prefs = context.getSharedPreferences("shift", Context.MODE_PRIVATE)
-    var shift by mutableStateOf(read())
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("shift", Context.MODE_PRIVATE)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    var shift by mutableStateOf(readLegacy())
         private set
     var undo by mutableStateOf<Undo?>(null)
     var sheet by mutableStateOf(false)
 
-    private fun read(): Shift? {
+    private fun readLegacy(): Shift? {
         val date = prefs.getString("date", null) ?: return null
         return Shift(date, prefs.getString("start", "")!!, prefs.getFloat("brk", 0f).toDouble(), prefs.getLong("breakAt", 0))
     }
 
+    fun applyFromDb(value: Shift?) {
+        shift = value
+    }
+
     fun put(value: Shift?) {
         shift = value
-        prefs.edit().apply {
-            if (value == null) clear()
-            else putString("date", value.date).putString("start", value.start)
-                .putFloat("brk", value.brk.toFloat()).putLong("breakAt", value.breakAt)
-        }.apply()
+        ioScope.launch {
+            runCatching { EarningRepository.get(appContext).saveActiveShift(value) }
+        }
     }
 
     fun clockIn() {

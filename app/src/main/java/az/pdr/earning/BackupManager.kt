@@ -6,6 +6,9 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,7 +32,8 @@ data class LocalBackupEntry(
     val kind: BackupKind,
     val timestampMs: Long,
     val sizeBytes: Long,
-    val encrypted: Boolean
+    val encrypted: Boolean,
+    val externalUri: String? = null
 )
 
 object BackupManager {
@@ -54,19 +58,199 @@ object BackupManager {
         return if (candidate.canonicalPath.startsWith(basePath)) candidate else null
     }
 
-    fun saveLocalBackup(context: Context, snapshot: Snapshot, kind: BackupKind): LocalBackupEntry {
-        val dir = backupsDir(context)
-        val json = Backup.export(snapshot)
-        val now = LocalDateTime.now()
-        val fileName = "${kind.prefix}-${now.format(stampFmt)}.json"
-        val file = File(dir, fileName)
-        file.writeText(json, Charsets.UTF_8)
-        rotate(dir, kind)
-        val ts = System.currentTimeMillis()
-        if (kind == BackupKind.AUTO || kind == BackupKind.DAILY) {
-            AppPrefs(context).recordAutoBackup(ts)
+    fun persistTreePermission(context: Context, uri: Uri): String {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        context.contentResolver.takePersistableUriPermission(uri, flags)
+        return resolveTreeDisplayName(context, uri)
+    }
+
+    fun releaseTreePermission(context: Context, uriString: String) {
+        if (uriString.isBlank()) return
+        runCatching {
+            val uri = Uri.parse(uriString)
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            context.contentResolver.releasePersistableUriPermission(uri, flags)
         }
-        return LocalBackupEntry(fileName, kind, file.lastModified(), file.length(), false)
+    }
+
+    fun resolveTreeDisplayName(context: Context, treeUri: Uri): String {
+        return runCatching {
+            val docId = DocumentsContract.getTreeDocumentId(treeUri)
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            context.contentResolver.query(
+                docUri,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }?.takeIf { it.isNotBlank() }
+                ?: docId.substringAfterLast(':').ifBlank { "مجلد النسخ" }
+        }.getOrDefault("مجلد النسخ")
+    }
+
+    fun saveLocalBackup(context: Context, snapshot: Snapshot, kind: BackupKind): LocalBackupEntry {
+        val appPrefs = AppPrefs(context)
+        val dir = backupsDir(context)
+        val plainJson = Backup.export(snapshot)
+
+        if (!BackupSafety.isValidBackupPayload(plainJson)) {
+            appPrefs.recordBackupError("النسخة المولدة غير صالحة أو فارغة")
+            error("النسخة المولدة غير صالحة أو فارغة")
+        }
+
+        val existingHasData = listBackups(context).isNotEmpty()
+        val isEmptySnap = !BackupSafety.hasMeaningfulData(snapshot)
+        if (kind != BackupKind.SAFETY && existingHasData && isEmptySnap) {
+            appPrefs.recordBackupError("تم منع استبدال نسخة سليمة ببيانات فارغة")
+            error("تم منع استبدال نسخة سليمة ببيانات فارغة")
+        }
+
+        var encrypted = false
+        val payload: String = if (appPrefs.encryptAutoBackups) {
+            val pw = BackupCryptoStore.readPassword(context)
+            if (!pw.isNullOrEmpty()) {
+                encrypted = true
+                Backup.encrypt(plainJson, pw)
+            } else {
+                appPrefs.recordBackupError("كلمة سر التشفير غير متاحة، حُفظت النسخة بدون تشفير")
+                plainJson
+            }
+        } else {
+            plainJson
+        }
+
+        if (!BackupSafety.isValidBackupPayload(payload)) {
+            appPrefs.recordBackupError("فشل التحقق من سلامة ملف النسخة قبل الحفظ")
+            error("فشل التحقق من سلامة ملف النسخة")
+        }
+
+        val now = LocalDateTime.now()
+        val ext = if (encrypted) ".enc.json" else ".json"
+        val fileName = "${kind.prefix}-${now.format(stampFmt)}$ext"
+        val target = File(dir, fileName)
+        val tmp = File(dir, "$fileName.tmp")
+
+        // Atomic write + read-back verification in internal storage
+        tmp.writeText(payload, Charsets.UTF_8)
+        val readBack = tmp.readText(Charsets.UTF_8)
+        if (readBack.length != payload.length || !BackupSafety.isValidBackupPayload(readBack)) {
+            tmp.delete()
+            appPrefs.recordBackupError("فشل التحقق من الملف بعد الكتابة")
+            error("فشل التحقق من الملف بعد الكتابة")
+        }
+        if (!tmp.renameTo(target)) {
+            target.writeText(payload, Charsets.UTF_8)
+            tmp.delete()
+        }
+        rotate(dir, kind)
+
+        // Also mirror safely to user-chosen external SAF folder if configured
+        var externalUri: String? = null
+        val treeStr = appPrefs.backupTreeUri
+        if (treeStr.isNotBlank()) {
+            val extResult = runCatching {
+                writeVerifiedToTree(context, Uri.parse(treeStr), fileName, payload, kind)
+            }
+            extResult.onSuccess { uri ->
+                externalUri = uri.toString()
+            }.onFailure { err ->
+                appPrefs.recordBackupError("تعذرت الكتابة في المجلد الخارجي: ${err.message ?: "تحقق من الصلاحية"}")
+            }
+        }
+
+        val ts = System.currentTimeMillis()
+        if ((kind == BackupKind.AUTO || kind == BackupKind.DAILY) &&
+            (treeStr.isBlank() || externalUri != null)
+        ) {
+            appPrefs.recordAutoBackup(ts)
+        }
+        return LocalBackupEntry(fileName, kind, target.lastModified(), target.length(), encrypted, externalUri)
+    }
+
+    private fun writeVerifiedToTree(
+        context: Context,
+        treeUri: Uri,
+        fileName: String,
+        payload: String,
+        kind: BackupKind
+    ): Uri {
+        val resolver = context.contentResolver
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+
+        // Create temporary document first, write, verify by reading back, then create final and delete temp
+        val tmpName = "$fileName.tmp"
+        val tmpUri = DocumentsContract.createDocument(resolver, parentDocUri, "application/json", tmpName)
+            ?: error("تعذر إنشاء ملف مؤقت في المجلد المختار")
+        try {
+            resolver.openOutputStream(tmpUri, "wt")?.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("تعذر فتح المجلد للكتابة")
+
+            val verified = resolver.openInputStream(tmpUri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                ?: error("تعذرت قراءة الملف للتحقق")
+            if (verified.length != payload.length || !BackupSafety.isValidBackupPayload(verified)) {
+                error("فشل التحقق من محتوى النسخة الخارجية")
+            }
+
+            val finalUri = DocumentsContract.createDocument(resolver, parentDocUri, "application/json", fileName)
+                ?: error("تعذر حفظ النسخة في المجلد المختار")
+            resolver.openOutputStream(finalUri, "wt")?.use { out ->
+                out.write(payload.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: error("تعذر إكمال النسخة الخارجية")
+
+            val finalCheck = resolver.openInputStream(finalUri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            if (finalCheck == null || !BackupSafety.isValidBackupPayload(finalCheck)) {
+                runCatching { DocumentsContract.deleteDocument(resolver, finalUri) }
+                error("فشل التحقق النهائي من النسخة الخارجية")
+            }
+
+            rotateExternalTree(context, treeUri, kind)
+            return finalUri
+        } finally {
+            runCatching { DocumentsContract.deleteDocument(resolver, tmpUri) }
+        }
+    }
+
+    private fun rotateExternalTree(context: Context, treeUri: Uri, kind: BackupKind) {
+        val resolver = context.contentResolver
+        val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val found = mutableListOf<Triple<String, String, Long>>()
+        runCatching {
+            resolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                ),
+                null,
+                null,
+                null
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getString(0) ?: continue
+                    val name = c.getString(1) ?: continue
+                    val mod = c.getLong(2)
+                    if (name.startsWith("${kind.prefix}-") && name.endsWith(".json")) {
+                        found += Triple(id, name, mod)
+                    }
+                }
+            }
+        }
+        found.sortedByDescending { it.third }
+            .drop(kind.keepCount)
+            .forEach { (id, _, _) ->
+                runCatching {
+                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+                    DocumentsContract.deleteDocument(resolver, docUri)
+                }
+            }
     }
 
     fun saveDailyIfNeeded(context: Context, snapshot: Snapshot): Boolean {
@@ -90,15 +274,18 @@ object BackupManager {
     fun listBackups(context: Context): List<LocalBackupEntry> {
         val dir = backupsDir(context)
         return dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".json") }
+            ?.filter { it.isFile && it.name.endsWith(".json") && !it.name.endsWith(".tmp") }
             ?.mapNotNull { f ->
                 val kind = BackupKind.entries.firstOrNull { f.name.startsWith("${it.prefix}-") } ?: return@mapNotNull null
+                val encrypted = f.name.endsWith(".enc.json") || runCatching {
+                    Backup.isEncrypted(f.readText(Charsets.UTF_8))
+                }.getOrDefault(false)
                 LocalBackupEntry(
                     fileName = f.name,
                     kind = kind,
                     timestampMs = f.lastModified(),
                     sizeBytes = f.length(),
-                    encrypted = false
+                    encrypted = encrypted
                 )
             }
             ?.sortedByDescending { it.timestampMs }
@@ -106,6 +293,12 @@ object BackupManager {
     }
 
     fun readBackup(context: Context, entry: LocalBackupEntry): String? {
+        if (entry.externalUri != null) {
+            return runCatching {
+                context.contentResolver.openInputStream(Uri.parse(entry.externalUri))
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+        }
         val file = resolveSafeFile(context, entry.fileName) ?: return null
         if (!file.exists() || !file.isFile) return null
         return file.readText(Charsets.UTF_8)
@@ -162,20 +355,20 @@ class DailyBackupJobService : JobService() {
             runCatching {
                 val appPrefs = AppPrefs(applicationContext)
                 if (appPrefs.autoBackupEnabled) {
-                    val snapshot = Store.load(applicationContext)
-                    if (snapshot != null) {
+                    val snapshot = EarningRepository.get(applicationContext).loadSnapshot()
+                    if (snapshot != null && BackupSafety.hasMeaningfulData(snapshot)) {
                         BackupManager.saveDailyIfNeeded(applicationContext, snapshot)
                     }
                 }
+            }.onFailure { err ->
+                AppPrefs(applicationContext).recordBackupError("فشلت النسخة اليومية: ${err.message ?: "خطأ غير معروف"}")
             }
             jobFinished(params, false)
         }
         return true
     }
 
-    override fun onStopJob(params: JobParameters?): Boolean {
-        return false
-    }
+    override fun onStopJob(params: JobParameters?): Boolean = false
 
     override fun onDestroy() {
         serviceScope.cancel()

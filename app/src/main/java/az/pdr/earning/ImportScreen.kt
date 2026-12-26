@@ -88,15 +88,20 @@ fun ImportScreen(
             messageIsError = false
             withContext(Dispatchers.IO) {
                 runCatching {
-                    Store.save(context, snapshot, text)
-                    Backup.summarize(Store.load(context)!!)
+                    val repo = EarningRepository.get(context)
+                    val existing = repo.loadSnapshot()
+                    if (BackupSafety.hasMeaningfulData(existing)) {
+                        BackupManager.saveLocalBackup(context, existing!!, BackupKind.SAFETY)
+                    }
+                    repo.replaceAll(snapshot, text)
+                    Backup.summarize(repo.loadSnapshot()!!)
                 }
             }.onSuccess {
                 saved = it
                 file = null
                 onDataChanged()
                 val matches = it == Backup.summarize(snapshot)
-                message = if (matches) "حُفظت البيانات، والمحفوظ يطابق الملف."
+                message = if (matches) "حُفظت البيانات (مع نسخة أمان قبل الاستبدال)، والمحفوظ يطابق الملف."
                 else "تنبيه: المحفوظ لا يطابق الملف. راجع الأرقام."
                 messageIsError = !matches
             }.onFailure {
@@ -216,7 +221,7 @@ fun ImportScreen(
                     text = {
                         Text(
                             if (existingCount > 0) {
-                                "سيُستبدل $existingCount سجل محفوظ حالياً بـ ${snapshot.records.size} سجل من الملف المختار."
+                                "سيُستبدل $existingCount سجل محفوظ حالياً بـ ${snapshot.records.size} سجل من الملف المختار. ستُحفظ نسخة أمان تلقائياً قبل الاستبدال."
                             } else {
                                 "سيُحفظ ${snapshot.records.size} سجل من الملف المختار داخل التطبيق."
                             },

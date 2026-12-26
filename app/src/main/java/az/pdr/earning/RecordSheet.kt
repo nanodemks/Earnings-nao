@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -65,7 +66,8 @@ fun RecordSheet(
     val over = shift != null && opened - shift.began() > 24 * 3_600_000L
     val today = LocalDate.now()
 
-    var type by remember {
+    val saveKey = "${edit?.n ?: -1L}_${shift?.date ?: "none"}_${initialDate?.toString() ?: "none"}"
+    var type by rememberSaveable(saveKey) {
         mutableIntStateOf(
             if (shift != null) 1
             else if (edit != null) {
@@ -75,24 +77,31 @@ fun RecordSheet(
             } else initialType ?: 0
         )
     }
-    var date by remember {
+    var dateStr by rememberSaveable(saveKey) {
         mutableStateOf(
             when {
                 shift != null -> runCatching { LocalDate.parse(shift.date) }.getOrDefault(today)
                 edit != null -> runCatching { LocalDate.parse(edit.date) }.getOrDefault(today)
                 initialDate != null -> initialDate
                 else -> today
-            }
+            }.toString()
         )
     }
-    var amount by remember {
+    var date by remember(dateStr) {
+        mutableStateOf(runCatching { LocalDate.parse(dateStr) }.getOrDefault(today))
+    }
+    LaunchedEffect(date) {
+        val nextStr = date.toString()
+        if (dateStr != nextStr) dateStr = nextStr
+    }
+    var amount by rememberSaveable(saveKey) {
         mutableStateOf(
             if (edit != null && (edit.type != "work" || edit.remote)) Money.formatNum(edit.cents).replace(",", "")
             else ""
         )
     }
-    var from by remember { mutableStateOf(digits(shift?.start ?: edit?.startTime ?: "")) }
-    var to by remember {
+    var from by rememberSaveable(saveKey) { mutableStateOf(digits(shift?.start ?: edit?.startTime ?: "")) }
+    var to by rememberSaveable(saveKey) {
         mutableStateOf(
             digits(
                 if (shift != null) {
@@ -101,11 +110,11 @@ fun RecordSheet(
             )
         )
     }
-    var brk by remember {
+    var brk by rememberSaveable(saveKey) {
         mutableStateOf((shift?.breakMins(opened) ?: edit?.brk ?: 0.0).toInt().takeIf { it > 0 }?.toString() ?: "")
     }
-    var note by remember { mutableStateOf(edit?.note ?: "") }
-    var field by remember { mutableIntStateOf(if (shift != null) 1 else 0) }
+    var note by rememberSaveable(saveKey) { mutableStateOf(edit?.note ?: "") }
+    var field by rememberSaveable(saveKey) { mutableIntStateOf(if (shift != null) 1 else 0) }
     var fresh by remember { mutableStateOf(true) }
     var writing by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }

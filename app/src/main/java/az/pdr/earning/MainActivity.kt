@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -40,6 +41,16 @@ import kotlin.concurrent.thread
 
 private enum class AppRoute { HOME, CALENDAR, SUMMARY, ARCHIVE, SETTINGS, BACKUP, SECURITY, TAGS, TRASH, IMPORT, DIAGNOSTICS }
 
+/**
+ * Process-scoped lock state so screen rotation / theme change does NOT re-prompt for PIN,
+ * while cold process restarts and long background timeouts always lock again.
+ */
+private object SessionLockState {
+    var initialized = false
+    var unlocked = false
+    var stoppedAtMs = 0L
+}
+
 data class ProbeScreen(
     val print: Print? = null,
     val name: String = "…",
@@ -51,7 +62,6 @@ data class ProbeScreen(
 
 class MainActivity : ComponentActivity() {
     private var probeScreen by mutableStateOf(ProbeScreen())
-    private var stoppedAtMs = 0L
     private var locked by mutableStateOf(false)
     private lateinit var securityPrefs: SecurityPrefs
 
@@ -82,18 +92,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (::securityPrefs.isInitialized && securityPrefs.hasPin && stoppedAtMs > 0L) {
-            val elapsedMs = System.currentTimeMillis() - stoppedAtMs
-            if (elapsedMs >= securityPrefs.lockAfterSeconds * 1000L) {
+        if (::securityPrefs.isInitialized && securityPrefs.hasPin && !isChangingConfigurations) {
+            val elapsedMs = if (SessionLockState.stoppedAtMs > 0L) {
+                System.currentTimeMillis() - SessionLockState.stoppedAtMs
+            } else 0L
+            if (!SessionLockState.unlocked || (SessionLockState.stoppedAtMs > 0L && elapsedMs >= securityPrefs.lockAfterSeconds * 1000L)) {
+                SessionLockState.unlocked = false
                 locked = true
             }
         }
-        stoppedAtMs = 0L
+        SessionLockState.stoppedAtMs = 0L
     }
 
     override fun onStop() {
         super.onStop()
-        stoppedAtMs = System.currentTimeMillis()
+        if (!isChangingConfigurations) {
+            SessionLockState.stoppedAtMs = System.currentTimeMillis()
+        }
     }
 
     override fun onResume() {
@@ -106,36 +121,81 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         securityPrefs = SecurityPrefs(this)
-        locked = securityPrefs.hasPin
+        if (!SessionLockState.initialized) {
+            SessionLockState.initialized = true
+            SessionLockState.unlocked = !securityPrefs.hasPin
+        }
+        locked = securityPrefs.hasPin && !SessionLockState.unlocked
         applySecureFlag()
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current
+            val repository = remember { EarningRepository.get(context) }
             val appPrefs = remember { AppPrefs(context) }
             val shifts = remember { ShiftState(context) }
-            var route by remember { mutableStateOf(AppRoute.HOME) }
+            var routeName by rememberSaveable { mutableStateOf(AppRoute.HOME.name) }
+            val route = remember(routeName) {
+                runCatching { AppRoute.valueOf(routeName) }.getOrDefault(AppRoute.HOME)
+            }
+            fun navigate(target: AppRoute) { routeName = target.name }
+
+            var archiveExpandBatchId by rememberSaveable { mutableStateOf<Long?>(null) }
             var data by remember { mutableStateOf<Snapshot?>(null) }
             var loadMessage by remember { mutableStateOf("جارٍ القراءة…") }
             var version by remember { mutableIntStateOf(0) }
+            var bootstrapped by remember { mutableStateOf(false) }
+
+            // One-time legacy SharedPreferences migration -> Room v2 tables + 30-day trash auto-clean
+            LaunchedEffect(Unit) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        repository.bootstrapLegacyData(appPrefs)
+                        val settings = repository.readSettings()
+                        appPrefs.applyFromSettings(settings)
+                        if (settings.trashAutoClean) {
+                            repository.purgeExpiredTrash()
+                        }
+                    }
+                }
+                bootstrapped = true
+            }
+
+            // Observe active shift reactively from Room v2
+            LaunchedEffect(bootstrapped) {
+                if (!bootstrapped) return@LaunchedEffect
+                repository.activeShiftFlow.collect { s ->
+                    shifts.applyFromDb(s)
+                }
+            }
+
+            // Observe structured settings reactively from Room v2
+            LaunchedEffect(bootstrapped) {
+                if (!bootstrapped) return@LaunchedEffect
+                repository.settingsFlow.collect { s ->
+                    appPrefs.applyFromSettings(s)
+                }
+            }
+
+            // Observe full data snapshot reactively from Room v2
+            LaunchedEffect(bootstrapped) {
+                if (!bootstrapped) return@LaunchedEffect
+                repository.snapshotFlow.collect { snap ->
+                    data = snap
+                    loadMessage = if (snap == null) "لا توجد بيانات. يمكنك استيراد نسختك أو إضافة أول سجل." else ""
+                }
+            }
 
             LaunchedEffect(appPrefs.autoBackupEnabled) {
                 if (appPrefs.autoBackupEnabled) BackupManager.scheduleDaily(context)
                 else BackupManager.cancelDaily(context)
             }
 
+            // Debounced verified auto-backup after data mutations
             LaunchedEffect(version) {
-                val loaded = withContext(Dispatchers.IO) { runCatching { Store.load(context) } }
-                loaded
-                    .onSuccess {
-                        data = it
-                        loadMessage = if (it == null) "لا توجد بيانات. يمكنك استيراد نسختك أو إضافة أول سجل." else ""
-                    }
-                    .onFailure {
-                        loadMessage = "تعذرت قراءة البيانات: ${it.message}"
-                    }
-                val snap = loaded.getOrNull()
-                if (version > 0 && snap != null && appPrefs.autoBackupEnabled) {
-                    delay(1200)
+                if (version <= 0 || !appPrefs.autoBackupEnabled) return@LaunchedEffect
+                delay(1200)
+                val snap = withContext(Dispatchers.IO) { runCatching { repository.loadSnapshot() }.getOrNull() }
+                if (snap != null && BackupSafety.hasMeaningfulData(snap)) {
                     withContext(Dispatchers.IO) {
                         runCatching { BackupManager.saveLocalBackup(context, snap, BackupKind.AUTO) }
                     }
@@ -143,19 +203,24 @@ class MainActivity : ComponentActivity() {
             }
 
             val selectTab: (NavTab) -> Unit = { tab ->
-                route = when (tab) {
-                    NavTab.TODAY -> AppRoute.HOME
-                    NavTab.CALENDAR -> AppRoute.CALENDAR
-                    NavTab.SUMMARY -> AppRoute.SUMMARY
-                    NavTab.ARCHIVE -> AppRoute.ARCHIVE
-                }
+                navigate(
+                    when (tab) {
+                        NavTab.TODAY -> AppRoute.HOME
+                        NavTab.CALENDAR -> AppRoute.CALENDAR
+                        NavTab.SUMMARY -> AppRoute.SUMMARY
+                        NavTab.ARCHIVE -> AppRoute.ARCHIVE
+                    }
+                )
             }
 
             AppTheme(themeMode = appPrefs.themeMode) {
                 if (locked && securityPrefs.hasPin) {
                     LockScreen(
                         securityPrefs = securityPrefs,
-                        onUnlocked = { locked = false }
+                        onUnlocked = {
+                            SessionLockState.unlocked = true
+                            locked = false
+                        }
                     )
                 } else {
                     when (route) {
@@ -165,117 +230,124 @@ class MainActivity : ComponentActivity() {
                             appPrefs = appPrefs,
                             shifts = shifts,
                             onDataChanged = { version++ },
-                            onSettings = { route = AppRoute.SETTINGS },
-                            onImport = { route = AppRoute.IMPORT },
-                            onSelectTab = selectTab
+                            onSettings = { navigate(AppRoute.SETTINGS) },
+                            onImport = { navigate(AppRoute.IMPORT) },
+                            onSelectTab = selectTab,
+                            onOpenArchivedBatch = { batchId ->
+                                archiveExpandBatchId = batchId
+                                navigate(AppRoute.ARCHIVE)
+                            }
                         )
 
-                    AppRoute.CALENDAR -> {
-                        BackHandler { route = AppRoute.HOME }
-                        CalendarScreen(
-                            data = data,
-                            appPrefs = appPrefs,
-                            shifts = shifts,
-                            onDataChanged = { version++ },
-                            onSettings = { route = AppRoute.SETTINGS },
-                            onSelectTab = selectTab
-                        )
-                    }
+                        AppRoute.CALENDAR -> {
+                            BackHandler { navigate(AppRoute.HOME) }
+                            CalendarScreen(
+                                data = data,
+                                appPrefs = appPrefs,
+                                shifts = shifts,
+                                onDataChanged = { version++ },
+                                onSettings = { navigate(AppRoute.SETTINGS) },
+                                onSelectTab = selectTab
+                            )
+                        }
 
-                    AppRoute.SUMMARY -> {
-                        BackHandler { route = AppRoute.HOME }
-                        SummaryScreen(
-                            data = data,
-                            appPrefs = appPrefs,
-                            onSettings = { route = AppRoute.SETTINGS },
-                            onSelectTab = selectTab
-                        )
-                    }
+                        AppRoute.SUMMARY -> {
+                            BackHandler { navigate(AppRoute.HOME) }
+                            SummaryScreen(
+                                data = data,
+                                appPrefs = appPrefs,
+                                onSettings = { navigate(AppRoute.SETTINGS) },
+                                onSelectTab = selectTab
+                            )
+                        }
 
-                    AppRoute.ARCHIVE -> {
-                        BackHandler { route = AppRoute.HOME }
-                        ArchiveScreen(
-                            data = data,
-                            appPrefs = appPrefs,
-                            shifts = shifts,
-                            onDataChanged = { version++ },
-                            onSettings = { route = AppRoute.SETTINGS },
-                            onOpenHome = { route = AppRoute.HOME },
-                            onSelectTab = selectTab
-                        )
-                    }
+                        AppRoute.ARCHIVE -> {
+                            BackHandler { navigate(AppRoute.HOME) }
+                            ArchiveScreen(
+                                data = data,
+                                appPrefs = appPrefs,
+                                shifts = shifts,
+                                onDataChanged = { version++ },
+                                onSettings = { navigate(AppRoute.SETTINGS) },
+                                onOpenHome = { navigate(AppRoute.HOME) },
+                                onSelectTab = selectTab,
+                                initialExpandedBatchId = archiveExpandBatchId,
+                                onClearInitialExpandedBatch = { archiveExpandBatchId = null }
+                            )
+                        }
 
-                    AppRoute.SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                        SettingsScreen(
-                            modifier = Modifier.padding(insets),
-                            appPrefs = appPrefs,
-                            data = data,
-                            onDataChanged = { version++ },
-                            onTags = { route = AppRoute.TAGS },
-                            onTrash = { route = AppRoute.TRASH },
-                            onBackup = { route = AppRoute.BACKUP },
-                            onSecurity = { route = AppRoute.SECURITY },
-                            onImport = { route = AppRoute.IMPORT },
-                            onDiagnostics = { route = AppRoute.DIAGNOSTICS },
-                            onBack = { route = AppRoute.HOME }
-                        )
-                    }
+                        AppRoute.SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            SettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
+                                data = data,
+                                onDataChanged = { version++ },
+                                onTags = { navigate(AppRoute.TAGS) },
+                                onTrash = { navigate(AppRoute.TRASH) },
+                                onBackup = { navigate(AppRoute.BACKUP) },
+                                onSecurity = { navigate(AppRoute.SECURITY) },
+                                onImport = { navigate(AppRoute.IMPORT) },
+                                onDiagnostics = { navigate(AppRoute.DIAGNOSTICS) },
+                                onBack = { navigate(AppRoute.HOME) }
+                            )
+                        }
 
-                    AppRoute.BACKUP -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                        BackupScreen(
-                            modifier = Modifier.padding(insets),
-                            appPrefs = appPrefs,
-                            data = data,
-                            onDataChanged = { version++ },
-                            onImportFile = { route = AppRoute.IMPORT },
-                            onBack = { route = AppRoute.SETTINGS }
-                        )
-                    }
+                        AppRoute.BACKUP -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            BackupScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
+                                data = data,
+                                onDataChanged = { version++ },
+                                onImportFile = { navigate(AppRoute.IMPORT) },
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
 
-                    AppRoute.SECURITY -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                        SecurityScreen(
-                            modifier = Modifier.padding(insets),
-                            securityPrefs = securityPrefs,
-                            onSecurityChanged = { applySecureFlag() },
-                            onBack = { route = AppRoute.SETTINGS }
-                        )
-                    }
+                        AppRoute.SECURITY -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            SecurityScreen(
+                                modifier = Modifier.padding(insets),
+                                securityPrefs = securityPrefs,
+                                onSecurityChanged = { applySecureFlag() },
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
 
-                    AppRoute.TAGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                        TagManagerScreen(
-                            modifier = Modifier.padding(insets),
-                            data = data,
-                            appPrefs = appPrefs,
-                            onDataChanged = { version++ },
-                            onBack = { route = AppRoute.SETTINGS }
-                        )
-                    }
+                        AppRoute.TAGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            TagManagerScreen(
+                                modifier = Modifier.padding(insets),
+                                data = data,
+                                appPrefs = appPrefs,
+                                onDataChanged = { version++ },
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
 
-                    AppRoute.TRASH -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                        TrashScreen(
-                            modifier = Modifier.padding(insets),
-                            data = data,
-                            shifts = shifts,
-                            onDataChanged = { version++ },
-                            onBack = { route = AppRoute.SETTINGS }
-                        )
-                    }
+                        AppRoute.TRASH -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            TrashScreen(
+                                modifier = Modifier.padding(insets),
+                                data = data,
+                                appPrefs = appPrefs,
+                                shifts = shifts,
+                                onDataChanged = { version++ },
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
 
-                    AppRoute.IMPORT -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                        ImportScreen(
-                            modifier = Modifier.padding(insets),
-                            onDataChanged = { version++ },
-                            onBack = { route = if (data == null) AppRoute.HOME else AppRoute.SETTINGS }
-                        )
-                    }
+                        AppRoute.IMPORT -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            ImportScreen(
+                                modifier = Modifier.padding(insets),
+                                onDataChanged = { version++ },
+                                onBack = { navigate(if (data == null) AppRoute.HOME else AppRoute.SETTINGS) }
+                            )
+                        }
 
-                    AppRoute.DIAGNOSTICS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                        DiagnosticsScreen(
-                            modifier = Modifier.padding(insets),
-                            s = probeScreen,
-                            onBack = { route = AppRoute.SETTINGS }
-                        )
-                    }
+                        AppRoute.DIAGNOSTICS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            DiagnosticsScreen(
+                                modifier = Modifier.padding(insets),
+                                s = probeScreen,
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
                     }
                 }
             }

@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -56,21 +57,23 @@ fun Home(
     onDataChanged: () -> Unit,
     onSettings: () -> Unit,
     onImport: () -> Unit,
-    onSelectTab: (NavTab) -> Unit
+    onSelectTab: (NavTab) -> Unit,
+    onOpenArchivedBatch: (Long) -> Unit = {}
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var adding by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RecordRow?>(null) }
-    var addingJob by remember { mutableStateOf(false) }
+    var addingJob by rememberSaveable { mutableStateOf(false) }
     var editingJob by remember { mutableStateOf<JobRow?>(null) }
-    var convertingRemote by remember { mutableStateOf(false) }
-    var paying by remember { mutableStateOf(false) }
+    var convertingRemote by rememberSaveable { mutableStateOf(false) }
+    var paying by rememberSaveable { mutableStateOf(false) }
     var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
-    var showSearch by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
+    var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var filter by remember { mutableStateOf(RecordFilter.ALL) }
 
     val activeFilter = query.isNotBlank() || filter != RecordFilter.ALL
@@ -158,24 +161,18 @@ fun Home(
                     Text("العمل", Modifier.weight(1f), style = AppType.Title, color = p.ink)
                     if (data != null) {
                         Surface(
-                            onClick = {
-                                showSearch = !showSearch
-                                if (!showSearch) {
-                                    query = ""
-                                    filter = RecordFilter.ALL
-                                }
-                            },
+                            onClick = { showGlobalSearch = true },
                             modifier = Modifier
                                 .size(48.dp)
-                                .semantics { contentDescription = if (showSearch) "إغلاق البحث" else "بحث وتصفية" }
+                                .semantics { contentDescription = "البحث الشامل في كل الفترات" }
                                 .testTag("search_toggle_button"),
                             shape = CircleShape,
-                            color = if (showSearch || activeFilter) p.ink else p.card,
-                            contentColor = if (showSearch || activeFilter) p.bg else p.ink,
+                            color = if (showGlobalSearch || activeFilter) p.ink else p.card,
+                            contentColor = if (showGlobalSearch || activeFilter) p.bg else p.ink,
                             border = BorderStroke(1.dp, p.edge)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Glyph(if (showSearch) IconPaths.Close else IconPaths.Search)
+                                Glyph(IconPaths.Search)
                             }
                         }
                         Surface(
@@ -414,6 +411,16 @@ fun Home(
             request = req,
             appPrefs = appPrefs,
             onClose = { shareRequest = null }
+        )
+    }
+
+    if (showGlobalSearch) {
+        GlobalSearchSheet(
+            data = data,
+            onClose = { showGlobalSearch = false },
+            onOpenRecord = { r -> editing = r },
+            onOpenJob = { j -> editingJob = j },
+            onOpenArchivedBatch = onOpenArchivedBatch
         )
     }
 }

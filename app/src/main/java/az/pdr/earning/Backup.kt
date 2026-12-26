@@ -66,7 +66,8 @@ object Backup {
     }
 
     fun export(s: Snapshot): String {
-        val root = runCatching { JSONObject(s.header) }.getOrElse { JSONObject() }
+        val baseHeader = s.settings?.applyToHeader(s.header) ?: s.header
+        val root = runCatching { JSONObject(baseHeader) }.getOrElse { JSONObject() }
         root.put("app", "earnings")
         root.put("version", 5)
         root.put("currency", s.currency)
@@ -264,7 +265,8 @@ object Backup {
             listOf("items", "archive", "trash", "jobs", "jobsTrash").forEach { remove(it) }
         }.toString()
         val (currency, carry) = headerValues(header)
-        return Snapshot(header, currency, carry, records, payments, pays, jobs, oddRates)
+        val parsedSettings = SettingsData.fromHeader(header)
+        return Snapshot(header, currency, carry, records, payments, pays, jobs, oddRates, parsedSettings)
     }
 
     fun summarize(s: Snapshot): Summary {

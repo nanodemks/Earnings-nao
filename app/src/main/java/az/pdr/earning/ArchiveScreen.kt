@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +34,9 @@ fun ArchiveScreen(
     onDataChanged: () -> Unit,
     onSettings: () -> Unit,
     onOpenHome: () -> Unit,
-    onSelectTab: (NavTab) -> Unit
+    onSelectTab: (NavTab) -> Unit,
+    initialExpandedBatchId: Long? = null,
+    onClearInitialExpandedBatch: () -> Unit = {}
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
@@ -56,7 +59,8 @@ fun ArchiveScreen(
         allJobs.filter { it.deletedAt == 0L }.groupBy { it.batch }
     }
 
-    var expandedId by remember { mutableStateOf<Long?>(null) }
+    var expandedId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
     var editingBatch by remember { mutableStateOf<PaymentRow?>(null) }
     var editingPay by remember { mutableStateOf<PayRow?>(null) }
     var editingJob by remember { mutableStateOf<JobRow?>(null) }
@@ -64,6 +68,13 @@ fun ArchiveScreen(
     var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
     var confirmUndo by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(initialExpandedBatchId) {
+        if (initialExpandedBatchId != null) {
+            expandedId = initialExpandedBatchId
+            onClearInitialExpandedBatch()
+        }
+    }
 
     Scaffold(
         containerColor = p.bg,
@@ -95,6 +106,21 @@ fun ArchiveScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("الأرشيف", Modifier.weight(1f), style = AppType.Title, color = p.ink)
+                    if (data != null) {
+                        Surface(
+                            onClick = { showGlobalSearch = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "البحث الشامل في كل الفترات" }
+                                .testTag("archive_search_button"),
+                            shape = CircleShape,
+                            color = if (showGlobalSearch) p.ink else p.card,
+                            contentColor = if (showGlobalSearch) p.bg else p.ink,
+                            border = BorderStroke(1.dp, p.edge)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) { Glyph(IconPaths.Search) }
+                        }
+                    }
                     if (ordered.isNotEmpty()) {
                         Surface(
                             onClick = {
@@ -301,6 +327,16 @@ fun ArchiveScreen(
             request = req,
             appPrefs = appPrefs,
             onClose = { shareRequest = null }
+        )
+    }
+
+    if (showGlobalSearch) {
+        GlobalSearchSheet(
+            data = data,
+            onClose = { showGlobalSearch = false },
+            onOpenRecord = { _ -> onOpenHome() },
+            onOpenJob = { j -> editingJob = j },
+            onOpenArchivedBatch = { batchId -> expandedId = batchId }
         )
     }
 

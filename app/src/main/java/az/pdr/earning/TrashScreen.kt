@@ -34,6 +34,7 @@ private sealed interface TrashDeleteTarget {
 fun TrashScreen(
     modifier: Modifier = Modifier,
     data: Snapshot?,
+    appPrefs: AppPrefs,
     shifts: ShiftState,
     onDataChanged: () -> Unit,
     onBack: () -> Unit
@@ -100,9 +101,19 @@ fun TrashScreen(
 
     fun emptyAll() {
         scope.launch {
-            runCatching { withContext(Dispatchers.IO) { Store.clearTrash(context) } }
-                .onSuccess { onDataChanged() }
-                .onFailure { Toast.makeText(context, "تعذر إفراغ السلة: ${it.message}", Toast.LENGTH_LONG).show() }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    data?.let { snap ->
+                        if (BackupSafety.hasMeaningfulData(snap)) {
+                            BackupManager.saveLocalBackup(context, snap, BackupKind.SAFETY)
+                        }
+                    }
+                    EarningRepository.get(context).clearAllTrash()
+                }
+            }.onSuccess {
+                onDataChanged()
+                Toast.makeText(context, "أُفرغت السلة (حُفظت نسخة أمان أولاً)", Toast.LENGTH_SHORT).show()
+            }.onFailure { Toast.makeText(context, "تعذر إفراغ السلة: ${it.message}", Toast.LENGTH_LONG).show() }
         }
     }
 
@@ -134,6 +145,39 @@ fun TrashScreen(
                 ) { Text("إفراغ", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.red) }
             }
         }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = p.card,
+            border = BorderStroke(1.dp, p.line)
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("تفريغ تلقائي بعد 30 يوماً", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.ink)
+                    Text("تُحذف العناصر والسجلات تلقائياً بعد مرور شهر على حذفها", style = AppType.Label, color = p.sub)
+                }
+                Switch(
+                    checked = appPrefs.trashAutoClean,
+                    onCheckedChange = { appPrefs.updateTrashAutoClean(it) },
+                    modifier = Modifier.testTag("toggle_trash_auto_clean"),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = p.onGreen,
+                        checkedTrackColor = p.green,
+                        uncheckedThumbColor = p.sub,
+                        uncheckedTrackColor = p.chip
+                    )
+                )
+            }
+        }
+
+        val nowMs = remember { System.currentTimeMillis() }
 
         if (totalCount == 0) {
             Surface(
@@ -168,6 +212,7 @@ fun TrashScreen(
                         val amountText = if (work) "+${Money.formatNum(pay(row))} $currency" else "−${Money.formatNum(row.cents)} $currency"
                         val dateText = runCatching { LocalDate.parse(row.date).format(day) }.getOrDefault(row.date)
                         val deletedDate = formatMillisDate(row.deletedAt)
+                        val daysLeft = if (appPrefs.trashAutoClean) TrashRetention.remainingDays(row.deletedAt, nowMs) else null
                         TrashItemCard(
                             title = label,
                             amount = ltr(amountText),
@@ -181,6 +226,7 @@ fun TrashScreen(
                                 if (row.note.isNotBlank()) append(" · ${row.note}")
                             },
                             deletedDate = deletedDate,
+                            daysLeft = daysLeft,
                             restoreTag = "restore_record_${row.n}",
                             deleteTag = "delete_forever_${row.n}",
                             onRestore = { restoreRecord(row) },
@@ -195,6 +241,7 @@ fun TrashScreen(
                     }
                     items(trashedJobs, key = { "job_${it.n}" }) { row ->
                         val dateText = runCatching { LocalDate.parse(row.date).format(day) }.getOrDefault(row.date)
+                        val daysLeft = if (appPrefs.trashAutoClean) TrashRetention.remainingDays(row.deletedAt, nowMs) else null
                         TrashItemCard(
                             title = Jobs.isoName(row.dev.ifBlank { row.pr }),
                             amount = Money.format(row.cents, currency),
@@ -206,6 +253,7 @@ fun TrashScreen(
                                 if (row.ab != 0L) append(" · يعود لدفعته المؤرشفة")
                             },
                             deletedDate = formatMillisDate(row.deletedAt),
+                            daysLeft = daysLeft,
                             restoreTag = "restore_job_${row.n}",
                             deleteTag = "delete_job_forever_${row.n}",
                             onRestore = { restoreJob(row) },
@@ -275,6 +323,7 @@ private fun TrashItemCard(
     amountColor: androidx.compose.ui.graphics.Color,
     subtitle: String,
     deletedDate: String,
+    daysLeft: Int?,
     restoreTag: String,
     deleteTag: String,
     onRestore: () -> Unit,
@@ -293,8 +342,19 @@ private fun TrashItemCard(
                 Text(amount, style = AppType.Numeral, color = amountColor)
             }
             Text(subtitle, style = AppType.Label, color = p.sub)
-            if (deletedDate.isNotEmpty()) {
-                Text("حُذف في ${ltr(deletedDate)}", style = AppType.Label.tabular(), color = p.sub)
+            if (deletedDate.isNotEmpty() || daysLeft != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (deletedDate.isNotEmpty()) {
+                        Text("حُذف في ${ltr(deletedDate)}", style = AppType.Label.tabular(), color = p.sub, modifier = Modifier.weight(1f))
+                    }
+                    if (daysLeft != null) {
+                        Text(
+                            if (daysLeft <= 0) "يُحذف اليوم" else "متبقٍ ${ltr("$daysLeft")} يوم",
+                            style = AppType.Label.tabular().copy(fontWeight = FontWeight.Bold),
+                            color = if (daysLeft <= 5) p.red else p.sub
+                        )
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tap(

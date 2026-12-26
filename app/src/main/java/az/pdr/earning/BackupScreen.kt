@@ -2,6 +2,8 @@ package az.pdr.earning
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,10 +52,18 @@ fun BackupScreen(
     var backups by remember { mutableStateOf(emptyList<LocalBackupEntry>()) }
     var busy by remember { mutableStateOf(false) }
     var showEncryptDialog by remember { mutableStateOf(false) }
+    var showAutoEncDialog by remember { mutableStateOf(false) }
+    var autoPw by remember { mutableStateOf("") }
+    var autoPwConfirm by remember { mutableStateOf("") }
+    var autoPwError by remember { mutableStateOf("") }
+    var hasAutoPw by remember { mutableStateOf(BackupCryptoStore.hasPassword(context)) }
     var password by remember { mutableStateOf("") }
     var passwordConfirm by remember { mutableStateOf("") }
     var encError by remember { mutableStateOf("") }
     var restorePreview by remember { mutableStateOf<RestorePreview?>(null) }
+    var unlockRestoreEntry by remember { mutableStateOf<Pair<LocalBackupEntry, String>?>(null) }
+    var unlockRestorePw by remember { mutableStateOf("") }
+    var unlockRestoreErr by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<LocalBackupEntry?>(null) }
 
     fun reloadList() {
@@ -62,7 +72,25 @@ fun BackupScreen(
 
     LaunchedEffect(Unit) { reloadList() }
 
-    val overdue = appPrefs.isManualBackupOverdue()
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val prev = appPrefs.backupTreeUri
+            val name = BackupManager.persistTreePermission(context, uri)
+            if (prev.isNotBlank() && prev != uri.toString()) {
+                BackupManager.releaseTreePermission(context, prev)
+            }
+            appPrefs.updateBackupFolder(uri, name)
+            name
+        }.onSuccess { name ->
+            Toast.makeText(context, "تم اختيار مجلد النسخ: $name", Toast.LENGTH_SHORT).show()
+        }.onFailure { err ->
+            Toast.makeText(context, "تعذر حفظ صلاحية المجلد: ${err.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val overdue = appPrefs.isManualBackupOverdue(data)
+    val backupError = appPrefs.lastBackupError
 
     BackHandler(onBack = onBack)
 
@@ -91,6 +119,32 @@ fun BackupScreen(
             }
         }
 
+        if (backupError.isNotBlank()) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = p.warn,
+                    contentColor = p.red,
+                    border = BorderStroke(1.dp, p.red.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Glyph(IconPaths.Warning, size = 20.dp, color = p.red)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("فشلت آخر نسخة احتياطية", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.red)
+                            Text(backupError, style = AppType.Label, color = p.ink)
+                            if (appPrefs.lastBackupErrorMs > 0L) {
+                                Text(BackupManager.formatTimestamp(appPrefs.lastBackupErrorMs), style = AppType.Label.tabular(), color = p.sub)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (overdue) {
             item {
                 Surface(
@@ -106,7 +160,11 @@ fun BackupScreen(
                     ) {
                         Glyph(IconPaths.Warning, size = 20.dp, color = p.warnInk)
                         Text(
-                            "مرّ أكثر من 7 أيام على آخر نسخة يدوية. يُنصح بتصدير نسخة جديدة الآن.",
+                            if (appPrefs.lastManualBackupMs == 0L) {
+                                "لديك بيانات منذ أكثر من 7 أيام دون أي نسخة يدوية. يُنصح بتصدير نسخة خارجية الآن."
+                            } else {
+                                "مرّ أكثر من 7 أيام على آخر نسخة يدوية. يُنصح بتصدير نسخة جديدة الآن."
+                            },
                             style = AppType.Label.copy(fontWeight = FontWeight.Bold),
                             color = p.warnInk
                         )
@@ -126,6 +184,10 @@ fun BackupScreen(
                     Text("حالة النسخ", style = AppType.Section, color = p.ink)
                     StatusPair("آخر نسخة يدوية", BackupManager.formatTimestamp(appPrefs.lastManualBackupMs))
                     StatusPair("آخر نسخة تلقائية", BackupManager.formatTimestamp(appPrefs.lastAutoBackupMs))
+                    StatusPair(
+                        "المجلد الخارجي",
+                        if (appPrefs.backupTreeName.isNotBlank()) appPrefs.backupTreeName else "غير محدد (داخلي فقط)"
+                    )
                     HorizontalDivider(color = p.line)
                     Row(
                         Modifier
@@ -142,7 +204,7 @@ fun BackupScreen(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("نسخ تلقائي ويومي", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.ink)
-                            Text("يحفظ نسخة محلية عند التغيير ومرة يومياً داخل التطبيق", style = AppType.Label, color = p.sub)
+                            Text("يحفظ نسخة موثّقة عند التغيير ومرة يومياً", style = AppType.Label, color = p.sub)
                         }
                         Switch(
                             checked = appPrefs.autoBackupEnabled,
@@ -157,6 +219,115 @@ fun BackupScreen(
                                 uncheckedTrackColor = p.chip
                             )
                         )
+                    }
+
+                    HorizontalDivider(color = p.line)
+
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .clickable {
+                                if (!appPrefs.encryptAutoBackups) {
+                                    autoPw = ""
+                                    autoPwConfirm = ""
+                                    autoPwError = ""
+                                    showAutoEncDialog = true
+                                } else {
+                                    appPrefs.updateEncryptAutoBackups(false)
+                                }
+                            }
+                            .testTag("toggle_encrypt_auto_backup"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("تشفير النسخ التلقائية", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.ink)
+                            Text(
+                                if (appPrefs.encryptAutoBackups && hasAutoPw) "مفعّل · كلمة السر محمية بمخزن مفاتيح الجهاز"
+                                else "اختياري · يحمي النسخ التلقائية واليومية بكلمة سر",
+                                style = AppType.Label,
+                                color = p.sub
+                            )
+                        }
+                        Switch(
+                            checked = appPrefs.encryptAutoBackups,
+                            onCheckedChange = { enable ->
+                                if (enable) {
+                                    autoPw = ""
+                                    autoPwConfirm = ""
+                                    autoPwError = ""
+                                    showAutoEncDialog = true
+                                } else {
+                                    appPrefs.updateEncryptAutoBackups(false)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = p.onGreen,
+                                checkedTrackColor = p.green,
+                                uncheckedThumbColor = p.sub,
+                                uncheckedTrackColor = p.chip
+                            )
+                        )
+                    }
+
+                    if (appPrefs.encryptAutoBackups && hasAutoPw) {
+                        TextButton(
+                            onClick = {
+                                autoPw = ""
+                                autoPwConfirm = ""
+                                autoPwError = ""
+                                showAutoEncDialog = true
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("تغيير كلمة سر النسخ التلقائية", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.money)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = p.card,
+                border = BorderStroke(1.dp, p.line)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("مجلد النسخ الخارجي", style = AppType.Section, color = p.ink)
+                    Text(
+                        "اختر مجلداً خارج التطبيق مرة واحدة لتبقى النسخ محفوظة حتى لو حُذف التطبيق. لا يحتاج صلاحية «كل الملفات».",
+                        style = AppType.Label,
+                        color = p.sub
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Tap(
+                            onClick = { folderPicker.launch(null) },
+                            color = p.tint,
+                            ink = p.ink,
+                            modifier = Modifier.weight(1f).testTag("pick_backup_folder_button")
+                        ) {
+                            Glyph(IconPaths.Save, size = 16.dp, color = p.ink)
+                            Text(
+                                if (appPrefs.backupTreeName.isNotBlank()) "تغيير المجلد" else "اختيار مجلد النسخ",
+                                style = AppType.Body.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                        if (appPrefs.backupTreeUri.isNotBlank()) {
+                            Tap(
+                                onClick = {
+                                    BackupManager.releaseTreePermission(context, appPrefs.backupTreeUri)
+                                    appPrefs.updateBackupFolder(null, "")
+                                },
+                                color = p.card,
+                                ink = p.red,
+                                modifier = Modifier.semantics { contentDescription = "إزالة المجلد الخارجي" }
+                            ) {
+                                Glyph(IconPaths.Trash, size = 16.dp, color = p.red)
+                            }
+                        }
                     }
                 }
             }
@@ -300,7 +471,7 @@ fun BackupScreen(
                     border = BorderStroke(1.dp, p.line)
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (entry.kind == BackupKind.SAFETY) p.warn else p.chip
@@ -311,6 +482,18 @@ fun BackupScreen(
                                     style = AppType.Label.copy(fontWeight = FontWeight.Bold),
                                     color = if (entry.kind == BackupKind.SAFETY) p.warnInk else p.ink
                                 )
+                            }
+                            if (entry.encrypted) {
+                                Surface(shape = RoundedCornerShape(8.dp), color = p.tint) {
+                                    Row(
+                                        Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Glyph(IconPaths.Lock, size = 12.dp, color = p.money)
+                                        Text("مشفّرة", style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.money)
+                                    }
+                                }
                             }
                             Text(
                                 BackupManager.formatTimestamp(entry.timestampMs),
@@ -329,12 +512,32 @@ fun BackupScreen(
                                             withContext(Dispatchers.IO) {
                                                 val raw = BackupManager.readBackup(context, entry)
                                                     ?: error("تعذرت قراءة الملف")
-                                                val snap = Backup.parse(raw)
-                                                RestorePreview(entry, raw, snap, Backup.summarize(snap))
+                                                if (Backup.isEncrypted(raw)) {
+                                                    val savedPw = BackupCryptoStore.readPassword(context)
+                                                    val decrypted = savedPw?.let { pw ->
+                                                        runCatching { Backup.decrypt(raw, pw) }.getOrNull()
+                                                    }
+                                                    if (decrypted != null) {
+                                                        val snap = Backup.parse(decrypted)
+                                                        RestorePreview(entry, decrypted, snap, Backup.summarize(snap))
+                                                    } else {
+                                                        null to raw
+                                                    }
+                                                } else {
+                                                    val snap = Backup.parse(raw)
+                                                    RestorePreview(entry, raw, snap, Backup.summarize(snap))
+                                                }
                                             }
-                                        }.onSuccess { preview ->
+                                        }.onSuccess { result ->
                                             busy = false
-                                            restorePreview = preview
+                                            when (result) {
+                                                is RestorePreview -> restorePreview = result
+                                                is Pair<*, *> -> {
+                                                    unlockRestorePw = ""
+                                                    unlockRestoreErr = ""
+                                                    unlockRestoreEntry = entry to (result.second as String)
+                                                }
+                                            }
                                         }.onFailure {
                                             busy = false
                                             Toast.makeText(context, "الملف غير صالح: ${it.message}", Toast.LENGTH_LONG).show()
@@ -383,6 +586,123 @@ fun BackupScreen(
                 }
             }
         }
+    }
+
+    if (showAutoEncDialog) {
+        AlertDialog(
+            onDismissRequest = { showAutoEncDialog = false },
+            containerColor = p.card,
+            titleContentColor = p.ink,
+            textContentColor = p.ink,
+            title = { Text("كلمة سر النسخ التلقائية", style = AppType.Section) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "تُحفظ كلمة السر مشفرة بمخزن مفاتيح الجهاز لاستخدامها تلقائياً عند النسخ اليومي والتلقائي.",
+                        style = AppType.Label,
+                        color = p.sub
+                    )
+                    OutlinedTextField(
+                        value = autoPw,
+                        onValueChange = { autoPw = it; autoPwError = "" },
+                        label = { Text("كلمة السر") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("auto_enc_password")
+                    )
+                    OutlinedTextField(
+                        value = autoPwConfirm,
+                        onValueChange = { autoPwConfirm = it; autoPwError = "" },
+                        label = { Text("تأكيد كلمة السر") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().testTag("auto_enc_confirm")
+                    )
+                    if (autoPwError.isNotEmpty()) {
+                        Text(autoPwError, style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.red)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        when {
+                            autoPw.length < 4 -> autoPwError = "أدخل كلمة سر من 4 أحرف على الأقل"
+                            autoPw != autoPwConfirm -> autoPwError = "كلمتا السر غير متطابقتين"
+                            else -> {
+                                runCatching {
+                                    BackupCryptoStore.savePassword(context, autoPw)
+                                }.onSuccess {
+                                    hasAutoPw = true
+                                    appPrefs.updateEncryptAutoBackups(true)
+                                    showAutoEncDialog = false
+                                    Toast.makeText(context, "فُعّل تشفير النسخ التلقائية", Toast.LENGTH_SHORT).show()
+                                }.onFailure { err ->
+                                    autoPwError = "تعذر الحفظ الآمن: ${err.message}"
+                                }
+                            }
+                        }
+                    }
+                ) { Text("حفظ وتفعيل", color = p.money, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAutoEncDialog = false }) { Text("إلغاء", color = p.sub) }
+            }
+        )
+    }
+
+    unlockRestoreEntry?.let { (entry, rawEncrypted) ->
+        AlertDialog(
+            onDismissRequest = { if (!busy) unlockRestoreEntry = null },
+            containerColor = p.card,
+            titleContentColor = p.ink,
+            textContentColor = p.ink,
+            title = { Text("النسخة مشفرة", style = AppType.Section) },
+            text = {
+                OutlinedTextField(
+                    value = unlockRestorePw,
+                    onValueChange = { unlockRestorePw = it; unlockRestoreErr = "" },
+                    label = { Text("كلمة السر") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = unlockRestoreErr.isNotEmpty(),
+                    supportingText = if (unlockRestoreErr.isNotEmpty()) {
+                        { Text(unlockRestoreErr, color = p.red) }
+                    } else null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !busy && unlockRestorePw.isNotEmpty(),
+                    onClick = {
+                        busy = true
+                        val pw = unlockRestorePw
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.Default) {
+                                    val dec = Backup.decrypt(rawEncrypted, pw)
+                                    val snap = Backup.parse(dec)
+                                    RestorePreview(entry, dec, snap, Backup.summarize(snap))
+                                }
+                            }.onSuccess { preview ->
+                                busy = false
+                                unlockRestoreEntry = null
+                                restorePreview = preview
+                            }.onFailure {
+                                busy = false
+                                unlockRestoreErr = "كلمة السر غير صحيحة"
+                            }
+                        }
+                    }
+                ) { Text(if (busy) "جارٍ الفتح…" else "فتح", color = p.money, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = { unlockRestoreEntry = null }) { Text("إلغاء", color = p.sub) }
+            }
+        )
     }
 
     if (showEncryptDialog && data != null) {
@@ -503,8 +823,9 @@ fun BackupScreen(
                         scope.launch {
                             runCatching {
                                 withContext(Dispatchers.IO) {
+                                    val repo = EarningRepository.get(context)
                                     data?.let { BackupManager.saveLocalBackup(context, it, BackupKind.SAFETY) }
-                                    Store.save(context, preview.snapshot, preview.rawJson)
+                                    repo.replaceAll(preview.snapshot, preview.rawJson)
                                 }
                             }.onSuccess {
                                 busy = false

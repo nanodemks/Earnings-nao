@@ -247,11 +247,19 @@ fun SettingsScreen(
         }
 
         SettingsCard("البيانات والأدوات") {
+            val backupOverdue = appPrefs.isManualBackupOverdue(data)
+            val hasBackupError = appPrefs.lastBackupError.isNotBlank()
             SettingsRow(
                 icon = IconPaths.Save,
                 title = "النسخ الاحتياطي",
-                subtitle = if (appPrefs.isManualBackupOverdue()) "مرّ أكثر من 7 أيام على آخر نسخة يدوية" else "نسخ تلقائي ويومي ويدوي عادي أو مشفر",
-                badge = if (appPrefs.isManualBackupOverdue()) "!" else null,
+                subtitle = when {
+                    hasBackupError -> "فشلت آخر نسخة: ${appPrefs.lastBackupError}"
+                    backupOverdue && appPrefs.lastManualBackupMs == 0L -> "مرّ أكثر من 7 أيام على بياناتك دون نسخة يدوية"
+                    backupOverdue -> "مرّ أكثر من 7 أيام على آخر نسخة يدوية"
+                    appPrefs.backupTreeName.isNotBlank() -> "مجلد خارجي: ${appPrefs.backupTreeName}"
+                    else -> "نسخ تلقائي ويومي ويدوي عادي أو مشفر"
+                },
+                badge = if (backupOverdue || hasBackupError) "!" else null,
                 tag = "open_backup_button",
                 onClick = onBackup
             )
@@ -277,7 +285,12 @@ fun SettingsScreen(
             SettingsRow(
                 icon = IconPaths.Trash,
                 title = "سلة المحذوفات",
-                subtitle = if (trashCount > 0) "$trashCount عنصر أو سجل في السلة" else "السلة فارغة",
+                subtitle = when {
+                    trashCount > 0 && appPrefs.trashAutoClean -> "$trashCount في السلة · تفريغ تلقائي بعد 30 يوماً"
+                    trashCount > 0 -> "$trashCount عنصر أو سجل في السلة"
+                    appPrefs.trashAutoClean -> "فارغة · تفريغ تلقائي بعد 30 يوماً"
+                    else -> "السلة فارغة · التفريغ التلقائي متوقف"
+                },
                 badge = if (trashCount > 0) trashCount.toString() else null,
                 tag = "open_trash_button",
                 onClick = onTrash
