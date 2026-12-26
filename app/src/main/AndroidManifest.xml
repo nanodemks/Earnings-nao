@@ -16,7 +16,8 @@
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true" />
+            android:exported="true"
+            android:launchMode="singleTop" />
         <activity-alias
             android:name=".Ic_b0"
             android:targetActivity=".MainActivity"
@@ -193,6 +194,59 @@
             android:name=".DailyBackupJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver
+            android:name=".WorkWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_work_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_work_info" />
+        </receiver>
+        <receiver
+            android:name=".TotalWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_total_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_total_info" />
+        </receiver>
+        <receiver
+            android:name=".ItemWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_item_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_item_info" />
+        </receiver>
+        <receiver
+            android:name=".ComboWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_combo_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_combo_info" />
+        </receiver>
+        <receiver
+            android:name=".WidgetActionReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".ShiftNotificationReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".WifiSuggestionReceiver"
+            android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

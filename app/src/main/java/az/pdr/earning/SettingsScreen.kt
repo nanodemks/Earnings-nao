@@ -29,6 +29,7 @@ fun SettingsScreen(
     onFeatures: () -> Unit,
     onItems: () -> Unit,
     onAppearance: () -> Unit,
+    onWidgets: () -> Unit,
     onSecurity: () -> Unit,
     onData: () -> Unit,
     onDiagnostics: () -> Unit,
@@ -36,6 +37,8 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val p = LocalPalette.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val wgCfg = androidx.compose.runtime.remember(context) { WidgetPrefs(context).loadConfig() }
     val currentCurrency = data?.currency ?: "DH"
     val currentRate = data?.defaultRate ?: 10
     val trashCount = (data?.records?.count { it.deletedAt > 0 } ?: 0) + (data?.jobs?.count { it.deletedAt > 0 } ?: 0)
@@ -59,6 +62,10 @@ fun SettingsScreen(
     }.joinToString(" · ")
 
     val appearanceSummary = "$accentSummary · ${appPrefs.themeMode.label} · ${ltr("${appPrefs.fontScalePct}%")}"
+    val widgetsSummary = buildList {
+        add(if (wgCfg.workEnabled) "الودجت مفعّل" else "الودجت معطّل")
+        add(if (wgCfg.liveNotificationEnabled) "العدّاد الدائم مفعّل" else "العدّاد متوقف")
+    }.joinToString(" · ")
 
     val securitySummary = when {
         securityPrefs.hasPin && securityPrefs.biometricEnabled -> "قفل PIN والبصمة مفعّلان"
@@ -74,8 +81,21 @@ fun SettingsScreen(
         else -> "النسخ الاحتياطي والاستيراد والتصدير"
     }
 
+    val wifiTracking = androidx.compose.runtime.remember(context) { Probe.isTrackingEnabled(context) }
+    val wifiPending = androidx.compose.runtime.remember(context, probeScreen) {
+        if (!wifiTracking || probeScreen.works == 0) 0
+        else WifiLogic.pendingCount(
+            sessions = Probe.sessions(context),
+            workIds = Probe.workIds(context),
+            doneKeys = Probe.doneKeys(context),
+            skippedKeys = Probe.skippedKeys(context),
+            nowMs = System.currentTimeMillis()
+        )
+    }
     val wifiSummary = when {
+        !wifiTracking -> "متوقف"
         probeScreen.atWork -> "متصل بشبكة العمل · ${probeScreen.works} محفوظة"
+        wifiPending > 0 -> "${probeScreen.works} محفوظة · $wifiPending اقتراح بانتظار المراجعة"
         probeScreen.works > 0 -> "${probeScreen.works} شبكة عمل محفوظة"
         else -> "لا توجد شبكات عمل محفوظة"
     }
@@ -129,6 +149,15 @@ fun SettingsScreen(
                 badge = null,
                 tag = "open_appearance_settings",
                 onClick = onAppearance
+            )
+            HorizontalDivider(color = p.line)
+            SettingsRow(
+                icon = IconPaths.Bell,
+                title = "الودجت والإشعارات",
+                subtitle = widgetsSummary,
+                badge = null,
+                tag = "open_widgets_settings",
+                onClick = onWidgets
             )
         }
 

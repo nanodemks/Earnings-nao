@@ -46,13 +46,17 @@ class WatchService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!Probe.isTrackingEnabled(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val source = intent?.getStringExtra("source") ?: "تشغيل"
         handler.post { update(source) }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        connectivity.unregisterNetworkCallback(callback)
+        runCatching { connectivity.unregisterNetworkCallback(callback) }
         thread.quitSafely()
         super.onDestroy()
     }
@@ -60,6 +64,10 @@ class WatchService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun update(source: String, skip: Network? = null) {
+        if (!Probe.isTrackingEnabled(this)) {
+            stopSelf()
+            return
+        }
         val text = if (Probe.check(this, source, skip)) "على شبكة العمل" else "خارج العمل"
         if (text == shown) return
         shown = text
@@ -67,28 +75,49 @@ class WatchService : Service() {
     }
 
     private fun notification(text: String) = Notification.Builder(this, CHANNEL)
-        .setSmallIcon(android.R.drawable.ic_menu_compass)
+        .setSmallIcon(R.drawable.ic_notif_shift)
         .setContentTitle(text)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setContentIntent(
-            PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
         )
         .build()
 
     companion object {
         fun start(c: Context, source: String) {
+            if (!Probe.isTrackingEnabled(c)) {
+                stop(c)
+                return
+            }
             try {
                 c.startForegroundService(Intent(c, WatchService::class.java).putExtra("source", source))
             } catch (e: Exception) {
                 Probe.note(c, "تعذر تشغيل الخدمة | $source")
             }
         }
+
+        fun stop(c: Context) {
+            runCatching { c.stopService(Intent(c, WatchService::class.java)) }
+        }
     }
 }
 
 class ProbeReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
-        WatchService.start(c, "تشغيل")
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+            Probe.closeOpenAtBoot(c)
+        }
+        if (Probe.isTrackingEnabled(c)) {
+            WatchService.start(c, "تشغيل")
+        }
+        WidgetUpdater.syncFromRoom(c)
     }
 }

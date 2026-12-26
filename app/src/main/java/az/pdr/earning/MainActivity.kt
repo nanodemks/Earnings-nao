@@ -52,7 +52,7 @@ import kotlin.concurrent.thread
 
 private enum class AppRoute {
     HOME, CALENDAR, SUMMARY, ARCHIVE,
-    SETTINGS, WORK_SETTINGS, FEATURES_SETTINGS, ITEMS_SETTINGS, APPEARANCE_SETTINGS, DATA_SETTINGS, ABOUT_SETTINGS,
+    SETTINGS, WORK_SETTINGS, FEATURES_SETTINGS, ITEMS_SETTINGS, APPEARANCE_SETTINGS, WIDGETS_SETTINGS, DATA_SETTINGS, ABOUT_SETTINGS,
     BACKUP, SECURITY, TAGS, TRASH, IMPORT, DIAGNOSTICS
 }
 
@@ -80,6 +80,7 @@ data class ProbeScreen(
 class MainActivity : ComponentActivity() {
     private var probeScreen by mutableStateOf(ProbeScreen())
     private var locked by mutableStateOf(false)
+    private var pendingShortcut by mutableStateOf("")
     private lateinit var securityPrefs: SecurityPrefs
 
     private fun applySecureFlag() {
@@ -94,7 +95,7 @@ class MainActivity : ComponentActivity() {
         thread {
             Probe.check(this, "فتح")
             val p = Probe.read(this)
-            val name = if (p == null) NO_NAME else Probe.ssid()
+            val name = if (p == null) NO_NAME else Probe.ssid(this)
             val next = ProbeScreen(
                 print = p,
                 name = name,
@@ -135,8 +136,27 @@ class MainActivity : ComponentActivity() {
         refreshProbe()
     }
 
+    private fun captureLaunchAction(incoming: Intent?) {
+        if (incoming?.action == WifiSuggestionNotifier.ACTION_OPEN_SUGGESTIONS) {
+            WidgetPrefs(this).setPendingShortcut("wifi_sug")
+            incoming.action = Intent.ACTION_MAIN
+        } else {
+            AppShortcutsManager.captureIntent(this, incoming)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureLaunchAction(intent)
+        val sc = WidgetPrefs(this).peekPendingShortcut()
+        if (sc.isNotEmpty()) pendingShortcut = sc
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        captureLaunchAction(intent)
+        pendingShortcut = WidgetPrefs(this).peekPendingShortcut()
         securityPrefs = SecurityPrefs(this)
         if (!SessionLockState.initialized) {
             SessionLockState.initialized = true
@@ -239,6 +259,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            // Keep home-screen widgets, live shift notification, overdue alarm, and app shortcuts synced with Room v3
+            val widgetSyncKey = Triple(
+                data?.hashCode() ?: 0,
+                shifts.shift,
+                "${appPrefs.accentColorHex}_${appPrefs.hideDueAmount}_${appPrefs.featureItems}_${appPrefs.alertHours}_${appPrefs.accentMode.key}"
+            )
+            LaunchedEffect(bootstrapped, widgetSyncKey) {
+                if (!bootstrapped) return@LaunchedEffect
+                delay(180)
+                withContext(Dispatchers.IO) {
+                    runCatching { WidgetUpdater.syncFromRoomBlocking(context) }
+                }
+            }
+
+            // If user opened app from a shortcut/item widget, navigate to Home once unlocked
+            LaunchedEffect(locked, pendingShortcut) {
+                if (!locked && pendingShortcut.isNotEmpty() && route != AppRoute.HOME) {
+                    navigate(AppRoute.HOME)
+                }
+            }
+
             AppTheme(
                 themeMode = appPrefs.themeMode,
                 accentMode = appPrefs.accentMode,
@@ -315,6 +356,11 @@ class MainActivity : ComponentActivity() {
                             onOpenArchivedBatch = { batchId ->
                                 archiveExpandBatchId = batchId
                                 navigate(AppRoute.ARCHIVE)
+                            },
+                            pendingAction = if (bootstrapped && !locked) pendingShortcut else "",
+                            onConsumePendingAction = {
+                                WidgetPrefs(context).consumePendingShortcut()
+                                pendingShortcut = ""
                             }
                         )
 
@@ -366,6 +412,7 @@ class MainActivity : ComponentActivity() {
                                 onFeatures = { navigate(AppRoute.FEATURES_SETTINGS) },
                                 onItems = { navigate(AppRoute.ITEMS_SETTINGS) },
                                 onAppearance = { navigate(AppRoute.APPEARANCE_SETTINGS) },
+                                onWidgets = { navigate(AppRoute.WIDGETS_SETTINGS) },
                                 onSecurity = { navigate(AppRoute.SECURITY) },
                                 onData = { navigate(AppRoute.DATA_SETTINGS) },
                                 onDiagnostics = { navigate(AppRoute.DIAGNOSTICS) },
@@ -405,6 +452,18 @@ class MainActivity : ComponentActivity() {
                             AppearanceSettingsScreen(
                                 modifier = Modifier.padding(insets),
                                 appPrefs = appPrefs,
+                                onBack = { navigate(AppRoute.SETTINGS) }
+                            )
+                        }
+
+                        AppRoute.WIDGETS_SETTINGS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
+                            WidgetsSettingsScreen(
+                                modifier = Modifier.padding(insets),
+                                appPrefs = appPrefs,
+                                data = data,
+                                shifts = shifts,
+                                onOpenWorkSettings = { navigate(AppRoute.WORK_SETTINGS) },
+                                onOpenAppearance = { navigate(AppRoute.APPEARANCE_SETTINGS) },
                                 onBack = { navigate(AppRoute.SETTINGS) }
                             )
                         }
@@ -479,9 +538,12 @@ class MainActivity : ComponentActivity() {
                         }
 
                         AppRoute.DIAGNOSTICS -> Scaffold(containerColor = LocalPalette.current.bg) { insets ->
-                            DiagnosticsScreen(
+                            WifiSettingsScreen(
                                 modifier = Modifier.padding(insets),
                                 s = probeScreen,
+                                data = data,
+                                onRefresh = { refreshProbe() },
+                                onDataChanged = { version++ },
                                 onBack = { navigate(AppRoute.SETTINGS) }
                             )
                         }
@@ -492,181 +554,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    @Composable
-    private fun DiagnosticsScreen(modifier: Modifier, s: ProbeScreen, onBack: () -> Unit) {
-        val p = LocalPalette.current
-        var notifGranted by remember {
-            mutableStateOf(checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-        }
-        val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            notifGranted = granted
-            if (granted) WatchService.start(this@MainActivity, "فتح")
-        }
-
-        BackHandler(onBack = onBack)
-
-        Column(
-            modifier
-                .fillMaxSize()
-                .background(p.bg)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .semantics { contentDescription = "رجوع" }
-                        .testTag("diagnostics_back_button")
-                ) {
-                    Glyph(IconPaths.Back, color = p.ink)
-                }
-                Text("تشخيص الواي فاي · ${ltr(BuildConfig.VERSION_NAME)}", style = AppType.Title, color = p.ink)
-            }
-
-            if (!notifGranted) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = p.warn,
-                    contentColor = p.warnInk
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Glyph(IconPaths.Bell, size = 18.dp, color = p.warnInk)
-                            Text("إذن الإشعارات غير مفعّل", style = AppType.Section, color = p.warnInk)
-                        }
-                        Text(
-                            "نحتاج إذن الإشعارات فقط لإظهار حالة الاتصال بشبكة العمل بصمت في شريط الإشعارات.",
-                            style = AppType.Body,
-                            color = p.warnInk
-                        )
-                        Tap(
-                            onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                            color = p.card,
-                            ink = p.ink,
-                            modifier = Modifier.fillMaxWidth().testTag("grant_notifications_button")
-                        ) {
-                            Text("تفعيل الإشعارات", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
-                        }
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = p.card,
-                border = BorderStroke(1.dp, p.line)
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        when {
-                            s.print == null -> "لا يوجد واي فاي متصل"
-                            s.atWork -> "أنت على شبكة العمل"
-                            else -> "هذه ليست شبكة عمل محفوظة"
-                        },
-                        style = AppType.Section,
-                        color = if (s.atWork) p.money else p.ink
-                    )
-                    Text("الاسم (root): ${s.name}", style = AppType.Body, color = p.sub)
-                    s.print?.let {
-                        Text(it.save(), style = AppType.Label.copy(textDirection = TextDirection.Ltr), color = p.sub)
-                    }
-                    Tap(
-                        onClick = {
-                            s.print?.let {
-                                Probe.addWork(this@MainActivity, s.name, it)
-                                WatchService.start(this@MainActivity, "فتح")
-                                refreshProbe()
-                            }
-                        },
-                        color = p.green,
-                        ink = p.onGreen,
-                        enabled = s.print != null && !s.atWork,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("هذه شبكة العمل", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
-                    }
-                    Text("شبكات العمل المحفوظة: ${s.works}", style = AppType.Label.tabular(), color = p.sub)
-                    Tap(
-                        onClick = {
-                            Probe.forgetWorks(this@MainActivity)
-                            WatchService.start(this@MainActivity, "فتح")
-                            refreshProbe()
-                        },
-                        color = p.card,
-                        ink = p.red,
-                        enabled = s.works > 0,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("نسيان شبكات العمل", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = p.card,
-                border = BorderStroke(1.dp, p.line)
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (s.exempt) "البطارية: التطبيق مستثنى" else "البطارية: التطبيق غير مستثنى",
-                        style = AppType.Body.copy(fontWeight = FontWeight.Bold),
-                        color = p.ink
-                    )
-                    if (!s.exempt) {
-                        Tap(
-                            onClick = {
-                                startActivity(
-                                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-                                )
-                            },
-                            color = p.chip,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("استثناء من توفير البطارية", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
-                        }
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = p.card,
-                border = BorderStroke(1.dp, p.line)
-            ) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Tap(
-                        onClick = {
-                            getSystemService(ClipboardManager::class.java)
-                                .setPrimaryClip(ClipData.newPlainText("log", s.log))
-                        },
-                        color = p.chip,
-                        enabled = s.log.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("نسخ السجل", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
-                    }
-                    Text(
-                        s.log.ifEmpty { "السجل فارغ. يُكتب فيه كل تغير في الشبكة." },
-                        style = AppType.Label.copy(textDirection = TextDirection.Ltr),
-                        color = p.sub,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-    }
 }
+
+

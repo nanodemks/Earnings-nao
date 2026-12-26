@@ -58,7 +58,9 @@ fun Home(
     onSettings: () -> Unit,
     onImport: () -> Unit,
     onSelectTab: (NavTab) -> Unit,
-    onOpenArchivedBatch: (Long) -> Unit = {}
+    onOpenArchivedBatch: (Long) -> Unit = {},
+    pendingAction: String = "",
+    onConsumePendingAction: () -> Unit = {}
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
@@ -72,9 +74,60 @@ fun Home(
     var paying by rememberSaveable { mutableStateOf(false) }
     var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
     var showGlobalSearch by rememberSaveable { mutableStateOf(false) }
+    var showWifiSuggestions by rememberSaveable { mutableStateOf(false) }
+    var wifiBadgeTick by remember { mutableIntStateOf(0) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by remember { mutableStateOf(RecordFilter.ALL) }
+
+    val wifiPendingCount = remember(data, showWifiSuggestions, wifiBadgeTick) {
+        if (!Probe.isTrackingEnabled(context)) 0
+        else {
+            val ids = Probe.workIds(context)
+            if (ids.isEmpty()) 0
+            else {
+                val now = System.currentTimeMillis()
+                WifiLogic.pendingCount(
+                    sessions = Probe.sessions(context, now),
+                    workIds = ids,
+                    doneKeys = Probe.doneKeys(context),
+                    skippedKeys = Probe.skippedKeys(context),
+                    nowMs = now
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(pendingAction) {
+        if (pendingAction.isBlank()) return@LaunchedEffect
+        when (pendingAction) {
+            ShortcutKind.CLOCK_IN.key -> {
+                if (shifts.shift == null) {
+                    shifts.clockIn()
+                } else {
+                    Toast.makeText(context, "لديك وردية جارية بالفعل منذ ${shifts.shift?.start}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            ShortcutKind.CLOCK_OUT.key -> {
+                if (shifts.shift != null) {
+                    shifts.sheet = true
+                } else {
+                    Toast.makeText(context, "لا توجد وردية جارية لتسجيل الخروج", Toast.LENGTH_SHORT).show()
+                }
+            }
+            ShortcutKind.NEW_ITEM.key -> {
+                if (appPrefs.featureItems) {
+                    addingJob = true
+                } else {
+                    Toast.makeText(context, "ميزة العناصر متوقفة من الإعدادات", Toast.LENGTH_SHORT).show()
+                }
+            }
+            "wifi_sug" -> {
+                showWifiSuggestions = true
+            }
+        }
+        onConsumePendingAction()
+    }
 
     val activeFilter = query.isNotBlank() || filter != RecordFilter.ALL
     val normalizedQuery = query.trim().lowercase(Locale.ROOT)
@@ -310,6 +363,36 @@ fun Home(
                     )
                 }
 
+                if (wifiPendingCount > 0 && !activeFilter) {
+                    item {
+                        Surface(
+                            onClick = { showWifiSuggestions = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("home_wifi_suggestions_banner"),
+                            shape = RoundedCornerShape(16.dp),
+                            color = p.accentSoft,
+                            contentColor = p.accentText,
+                            border = BorderStroke(1.dp, p.accent.copy(alpha = 0.25f))
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Glyph(IconPaths.Wifi, size = 18.dp, color = p.accentText)
+                                Text(
+                                    "فترات واي فاي بانتظار المراجعة: $wifiPendingCount",
+                                    Modifier.weight(1f),
+                                    style = AppType.Body.copy(fontWeight = FontWeight.Bold)
+                                )
+                                Glyph(IconPaths.ChevronStart, size = 18.dp, color = p.accentText)
+                            }
+                        }
+                    }
+                }
+
                 if (appPrefs.featureItems && appPrefs.featureRemote && uncountedRemote.isNotEmpty() && !activeFilter) {
                     item {
                         UncountedRemoteBanner(
@@ -437,6 +520,20 @@ fun Home(
             onOpenJob = { j -> editingJob = j },
             onOpenArchivedBatch = onOpenArchivedBatch,
             includeJobs = appPrefs.featureItems && appPrefs.itemsSearchEnabled
+        )
+    }
+
+    if (showWifiSuggestions) {
+        WifiSuggestionsSheet(
+            data = data,
+            onDataChanged = {
+                wifiBadgeTick++
+                onDataChanged()
+            },
+            onDismiss = {
+                showWifiSuggestions = false
+                wifiBadgeTick++
+            }
         )
     }
 }

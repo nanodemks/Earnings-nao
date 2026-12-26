@@ -22,27 +22,178 @@ data class Print(val base: String, val v6: String) {
 }
 
 object Probe {
-    private fun prefs(c: Context) = c.getSharedPreferences("probe", Context.MODE_PRIVATE)
-    private fun set(c: Context, key: String): Set<String> = prefs(c).getStringSet(key, emptySet()) ?: emptySet()
+    private const val K_TRACKING_ON = "tracking_on"
+    private const val K_USE_ROOT = "use_root"
+    private const val K_NETWORKS = "work_networks_json"
+    private const val K_EVENTS = "wifi_events_json"
+    private const val K_DONE_KEYS = "wf_done_keys"
+    private const val K_SKIP_KEYS = "wf_skip_keys"
+    private const val K_LAST_NOTIF_KEY = "wf_last_notif_key"
+    private const val K_OPEN_EVT_ID = "wf_open_event_id"
+
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("probe", Context.MODE_PRIVATE)
+    private fun legacySet(c: Context, key: String): Set<String> = prefs(c).getStringSet(key, emptySet()) ?: emptySet()
+
+    fun isTrackingEnabled(c: Context): Boolean = prefs(c).getBoolean(K_TRACKING_ON, true)
+
+    fun setTrackingEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean(K_TRACKING_ON, enabled).apply()
+    }
+
+    fun isRootEnabled(c: Context): Boolean = prefs(c).getBoolean(K_USE_ROOT, true)
+
+    fun setRootEnabled(c: Context, enabled: Boolean) {
+        prefs(c).edit().putBoolean(K_USE_ROOT, enabled).apply()
+    }
+
     fun log(c: Context): String = prefs(c).getString("log", "") ?: ""
-    fun count(c: Context) = set(c, "names").size.coerceAtLeast(set(c, "works").size)
 
-    fun isWork(c: Context, name: String, p: Print?): Boolean = when {
-        p == null -> false
-        name != NO_NAME -> name in set(c, "names")
-        else -> set(c, "works").any { p.matches(it) }
+    fun lastCheckTime(c: Context): Long = prefs(c).getLong("last_check_t", 0L)
+
+    fun workNetworks(c: Context): List<SavedWorkNetwork> {
+        migrateLegacyNetworksIfNeeded(c)
+        return WifiLogic.decodeNetworks(prefs(c).getString(K_NETWORKS, "").orEmpty())
     }
 
-    fun addWork(c: Context, name: String, p: Print) {
-        val edit = prefs(c).edit().putStringSet("works", set(c, "works") + p.save())
-        if (name != NO_NAME) edit.putStringSet("names", set(c, "names") + name)
+    fun workIds(c: Context): Set<String> {
+        val list = workNetworks(c).map { it.id }.toMutableSet()
+        list.addAll(legacySet(c, "names"))
+        list.addAll(legacySet(c, "works"))
+        return list
+    }
+
+    fun count(c: Context): Int = workNetworks(c).size
+
+    private fun migrateLegacyNetworksIfNeeded(c: Context) {
+        val p = prefs(c)
+        if (p.contains(K_NETWORKS)) return
+        val names = legacySet(c, "names")
+        val works = legacySet(c, "works")
+        val migrated = buildList {
+            names.forEach { n ->
+                if (n.isNotBlank() && n != NO_NAME) {
+                    add(SavedWorkNetwork(id = n, label = n, isName = true))
+                }
+            }
+            if (isEmpty()) {
+                works.forEachIndexed { idx, fp ->
+                    if (fp.isNotBlank()) {
+                        add(SavedWorkNetwork(id = fp, label = "بصمة شبكة ${idx + 1}", isName = false))
+                    }
+                }
+            }
+        }.take(WifiLogic.MAX_WORK_NETWORKS)
+        p.edit().putString(K_NETWORKS, WifiLogic.encodeNetworks(migrated)).apply()
+    }
+
+    fun isWork(c: Context, name: String, p: Print?): Boolean {
+        if (p == null) return false
+        val ids = workIds(c)
+        if (name != NO_NAME && name.isNotBlank() && name in ids) return true
+        val fp = p.save()
+        return ids.any { saved ->
+            saved == fp || (saved.contains('#') && p.matches(saved))
+        }
+    }
+
+    fun addWork(c: Context, name: String, p: Print): Boolean {
+        val current = workNetworks(c).toMutableList()
+        val hasName = name != NO_NAME && name.isNotBlank()
+        val primaryId = if (hasName) name.trim() else p.save()
+        if (current.any { it.id == primaryId }) return true
+        if (current.size >= WifiLogic.MAX_WORK_NETWORKS) return false
+
+        val label = if (hasName) name.trim() else "بصمة راوتر ${p.base.substringAfter("gw=").substringBefore("/")}"
+        current += SavedWorkNetwork(id = primaryId, label = label, isName = hasName, addedAtMs = System.currentTimeMillis())
+
+        val edit = prefs(c).edit()
+            .putString(K_NETWORKS, WifiLogic.encodeNetworks(current))
+            .putStringSet("works", legacySet(c, "works") + p.save())
+        if (hasName) edit.putStringSet("names", legacySet(c, "names") + name.trim())
         edit.apply()
+        return true
     }
 
-    fun forgetWorks(c: Context) = prefs(c).edit().remove("works").remove("names").remove("state").apply()
+    fun removeWorkNetwork(c: Context, id: String) {
+        val current = workNetworks(c).filterNot { it.id == id }
+        val names = legacySet(c, "names") - id
+        val works = legacySet(c, "works") - id
+        prefs(c).edit()
+            .putString(K_NETWORKS, WifiLogic.encodeNetworks(current))
+            .putStringSet("names", names)
+            .putStringSet("works", works)
+            .remove("state")
+            .apply()
+    }
+
+    fun forgetWorks(c: Context) {
+        prefs(c).edit()
+            .remove("works")
+            .remove("names")
+            .remove("state")
+            .putString(K_NETWORKS, "[]")
+            .apply()
+    }
+
+    fun events(c: Context): List<WifiEvent> =
+        WifiLogic.decodeEvents(prefs(c).getString(K_EVENTS, "").orEmpty())
+
+    @Synchronized
+    private fun appendEvent(c: Context, event: WifiEvent) {
+        val next = (events(c) + event).takeLast(WifiLogic.MAX_EVENTS)
+        prefs(c).edit().putString(K_EVENTS, WifiLogic.encodeEvents(next)).apply()
+    }
+
+    @Synchronized
+    fun clearEvents(c: Context) {
+        prefs(c).edit()
+            .remove(K_EVENTS)
+            .remove(K_DONE_KEYS)
+            .remove(K_SKIP_KEYS)
+            .remove(K_LAST_NOTIF_KEY)
+            .remove(K_OPEN_EVT_ID)
+            .remove("state")
+            .apply()
+    }
+
+    @Synchronized
+    fun closeOpenAtBoot(c: Context) {
+        val openId = prefs(c).getString(K_OPEN_EVT_ID, "").orEmpty()
+        if (openId.isNotBlank()) {
+            appendEvent(c, WifiEvent(tMs = System.currentTimeMillis(), connected = false, networkId = openId, approx = true))
+            prefs(c).edit().remove(K_OPEN_EVT_ID).remove("state").apply()
+        }
+    }
+
+    fun doneKeys(c: Context): Set<String> = prefs(c).getStringSet(K_DONE_KEYS, emptySet())?.toSet() ?: emptySet()
+
+    fun skippedKeys(c: Context): Set<String> = prefs(c).getStringSet(K_SKIP_KEYS, emptySet())?.toSet() ?: emptySet()
+
+    @Synchronized
+    fun markDone(c: Context, keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val next = (doneKeys(c) + keys).toList().takeLast(400).toSet()
+        prefs(c).edit().putStringSet(K_DONE_KEYS, next).apply()
+    }
+
+    @Synchronized
+    fun markSkipped(c: Context, keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        val next = (skippedKeys(c) + keys).toList().takeLast(400).toSet()
+        prefs(c).edit().putStringSet(K_SKIP_KEYS, next).apply()
+    }
+
+    fun lastNotifiedSuggestionKey(c: Context): String = prefs(c).getString(K_LAST_NOTIF_KEY, "").orEmpty()
+
+    fun setLastNotifiedSuggestionKey(c: Context, key: String) {
+        prefs(c).edit().putString(K_LAST_NOTIF_KEY, key).apply()
+    }
+
+    fun sessions(c: Context, nowMs: Long = System.currentTimeMillis()): List<WifiSession> =
+        WifiLogic.pairAndMergeSessions(events(c), workIds(c), nowMs)
 
     fun read(c: Context, skip: Network? = null): Print? {
-        val cm = c.getSystemService(ConnectivityManager::class.java)
+        val cm = c.getSystemService(ConnectivityManager::class.java) ?: return null
         for (n in cm.allNetworks) {
             if (n == skip) continue
             val caps = cm.getNetworkCapabilities(n) ?: continue
@@ -60,17 +211,22 @@ object Probe {
         return null
     }
 
-    fun ssid(): String = try {
-        val process = ProcessBuilder("su", "-c", "cmd wifi status").redirectErrorStream(true).start()
-        if (process.waitFor(4, TimeUnit.SECONDS)) {
-            val out = process.inputStream.bufferedReader().readText()
-            Regex("Wifi is connected to \"(.*?)\"").find(out)?.groupValues?.get(1) ?: NO_NAME
-        } else {
-            process.destroy()
+    fun ssid(c: Context? = null): String {
+        if (c != null && !isRootEnabled(c)) return NO_NAME
+        return try {
+            val process = ProcessBuilder("su", "-c", "cmd wifi status").redirectErrorStream(true).start()
+            if (process.waitFor(4, TimeUnit.SECONDS)) {
+                val out = process.inputStream.bufferedReader().readText()
+                Regex("Wifi is connected to \"(.*?)\"").find(out)?.groupValues?.get(1)?.trim()?.takeIf {
+                    it.isNotEmpty() && !it.equals("<unknown ssid>", ignoreCase = true)
+                } ?: NO_NAME
+            } else {
+                process.destroy()
+                NO_NAME
+            }
+        } catch (e: Exception) {
             NO_NAME
         }
-    } catch (e: Exception) {
-        NO_NAME
     }
 
     private fun now() = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date())
@@ -83,22 +239,56 @@ object Probe {
 
     @Synchronized
     fun check(c: Context, source: String, skip: Network? = null): Boolean {
+        val nowMs = System.currentTimeMillis()
+        prefs(c).edit().putLong("last_check_t", nowMs).apply()
+
         val p = read(c, skip)
-        val name = if (p == null) NO_NAME else ssid()
+        val name = if (p == null) NO_NAME else ssid(c)
         val atWork = isWork(c, name, p)
-        val id = if (name != NO_NAME) name else p?.base
-        val state = if (p == null) "none" else if (atWork) "work|$id" else "other|$id"
+        val netId = when {
+            p == null -> ""
+            name != NO_NAME -> name
+            else -> p.save()
+        }
+        val netLabel = when {
+            p == null -> ""
+            name != NO_NAME -> name
+            else -> workNetworks(c).firstOrNull { p.matches(it.id) || it.id == p.save() }?.label ?: "شبكة واي فاي"
+        }
+        val state = if (p == null) "none" else if (atWork) "work|$netId" else "other|$netId"
         val old = prefs(c).getString("state", "") ?: ""
-        if (state == old) return atWork
+        if (state == old) {
+            if (isTrackingEnabled(c)) WifiSuggestionNotifier.maybeNotify(c)
+            return atWork
+        }
+
         val wasWork = old.startsWith("work|")
-        val event = when {
+        val openEvtId = prefs(c).getString(K_OPEN_EVT_ID, "").orEmpty()
+        val eventText = when {
             atWork && !wasWork -> "دخول العمل"
             !atWork && wasWork -> "خروج من العمل"
             p == null -> "انقطع الواي فاي"
             else -> "تغيرت الشبكة"
         }
-        note(c, "$event | $source | $name | ${p?.save() ?: ""}")
+
+        if (isTrackingEnabled(c)) {
+            if (wasWork && !atWork && openEvtId.isNotBlank()) {
+                appendEvent(c, WifiEvent(tMs = nowMs, connected = false, networkId = openEvtId))
+                prefs(c).edit().remove(K_OPEN_EVT_ID).apply()
+            }
+            if (atWork && (!wasWork || openEvtId != netId)) {
+                if (openEvtId.isNotBlank() && openEvtId != netId) {
+                    appendEvent(c, WifiEvent(tMs = nowMs, connected = false, networkId = openEvtId))
+                }
+                appendEvent(c, WifiEvent(tMs = nowMs, connected = true, networkId = netId, networkLabel = netLabel))
+                prefs(c).edit().putString(K_OPEN_EVT_ID, netId).apply()
+            }
+        }
+
+        note(c, "$eventText | $source | $name | ${p?.save() ?: ""}")
         prefs(c).edit().putString("state", state).apply()
+
+        if (isTrackingEnabled(c)) WifiSuggestionNotifier.maybeNotify(c)
         return atWork
     }
 }

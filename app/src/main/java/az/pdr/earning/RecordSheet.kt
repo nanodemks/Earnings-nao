@@ -368,6 +368,107 @@ fun RecordSheet(
                         style = AppType.Label.tabular(),
                         textAlign = TextAlign.Center
                     )
+                    if (shift != null && edit == null && Probe.isTrackingEnabled(context)) {
+                        val cmp = remember(shift, to, opened) {
+                            val ids = Probe.workIds(context)
+                            if (ids.isEmpty()) null
+                            else WifiLogic.compareWithShift(
+                                shift = shift,
+                                sessions = Probe.sessions(context, opened),
+                                workIds = ids,
+                                manualEndHm = if (to.length == 4) time(to) else "",
+                                nowMs = opened
+                            )
+                        }
+                        if (cmp != null && cmp.hasAnyDifference) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                color = p.accentSoft,
+                                border = BorderStroke(1.dp, p.accent.copy(alpha = 0.25f))
+                            ) {
+                                Column(
+                                    Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Glyph(IconPaths.Wifi, size = 16.dp, color = p.accentText)
+                                        Text(
+                                            "مقارنة بالواي فاي",
+                                            style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                            color = p.accentText
+                                        )
+                                    }
+                                    cmp.wifiStart?.let { ws ->
+                                        val diff = cmp.startDiffMins ?: 0
+                                        Text(
+                                            if (diff < 0) "الدخول: وصلت لشبكة العمل قبل وقتك بـ ${WifiLogic.formatDuration(-diff)}"
+                                            else "الدخول: الواي فاي بدأ بعد وقتك بـ ${WifiLogic.formatDuration(diff)}",
+                                            style = AppType.Label,
+                                            color = p.sub
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            val manualSel = from == digits(cmp.manualStart)
+                                            val wifiSel = from == digits(ws)
+                                            Tap(
+                                                onClick = { from = digits(cmp.manualStart) },
+                                                color = if (manualSel) p.accent else p.card,
+                                                ink = if (manualSel) p.onAccent else p.ink,
+                                                modifier = Modifier.weight(1f).testTag("wf_cmp_start_manual")
+                                            ) {
+                                                Text("يدوي ${ltr(cmp.manualStart)}", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                                            }
+                                            Tap(
+                                                onClick = { from = digits(ws) },
+                                                color = if (wifiSel) p.accent else p.card,
+                                                ink = if (wifiSel) p.onAccent else p.ink,
+                                                modifier = Modifier.weight(1f).testTag("wf_cmp_start_wifi")
+                                            ) {
+                                                Text("واي فاي ${ltr(ws)}", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                                            }
+                                        }
+                                    }
+                                    cmp.wifiEnd?.let { we ->
+                                        val diff = cmp.endDiffMins
+                                        Text(
+                                            when {
+                                                diff == null -> "الخروج: خرجت من شبكة العمل الساعة ${ltr(we)}"
+                                                diff > 0 -> "الخروج: انقطع الواي فاي قبل الآن بـ ${WifiLogic.formatDuration(diff)}"
+                                                else -> "الخروج: الواي فاي استمر بعد الوقت المدخل بـ ${WifiLogic.formatDuration(-diff)}"
+                                            },
+                                            style = AppType.Label,
+                                            color = p.sub
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (cmp.manualEnd.isNotBlank()) {
+                                                val manualSel = to == digits(cmp.manualEnd)
+                                                Tap(
+                                                    onClick = { to = digits(cmp.manualEnd) },
+                                                    color = if (manualSel) p.accent else p.card,
+                                                    ink = if (manualSel) p.onAccent else p.ink,
+                                                    modifier = Modifier.weight(1f).testTag("wf_cmp_end_manual")
+                                                ) {
+                                                    Text("يدوي ${ltr(cmp.manualEnd)}", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                                                }
+                                            }
+                                            val wifiSel = to == digits(we)
+                                            Tap(
+                                                onClick = { to = digits(we) },
+                                                color = if (wifiSel) p.accent else p.card,
+                                                ink = if (wifiSel) p.onAccent else p.ink,
+                                                modifier = Modifier.weight(1f).testTag("wf_cmp_end_wifi")
+                                            ) {
+                                                Text("واي فاي ${ltr(we)}", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else if (helperHint != null) {
                     Text(helperHint, color = p.sub, style = AppType.Label, textAlign = TextAlign.Center)
                 }

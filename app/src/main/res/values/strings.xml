@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">earning</string>
+    <string name="widget_work_label">دخول / خروج</string>
+    <string name="widget_work_desc">تسجيل دخول وخروج العمل بضغطتين للتأكيد</string>
+    <string name="widget_total_label">المجموع المستحق</string>
+    <string name="widget_total_desc">عرض إجمالي المبلغ المستحق حالياً</string>
+    <string name="widget_item_label">إضافة عنصر</string>
+    <string name="widget_item_desc">فتح نافذة إضافة عنصر عمل جديد مباشرة</string>
+    <string name="widget_combo_label">دخول وعنصر</string>
+    <string name="widget_combo_desc">دخول وخروج العمل مع زر إضافة عنصر جديد</string>
 </resources>

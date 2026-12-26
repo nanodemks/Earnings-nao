@@ -64,7 +64,10 @@ class ShiftState(context: Context) {
     fun put(value: Shift?) {
         shift = value
         ioScope.launch {
-            runCatching { EarningRepository.get(appContext).saveActiveShift(value) }
+            runCatching {
+                EarningRepository.get(appContext).saveActiveShift(value)
+                WidgetUpdater.syncFromRoomBlocking(appContext)
+            }
         }
     }
 

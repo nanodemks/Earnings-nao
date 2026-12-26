@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="wg_bg_auto_fill">#24211E</color>
+    <color name="wg_bg_auto_stroke">#3C362F</color>
+    <color name="wg_fg_auto">#F3ECE1</color>
+    <color name="wg_fg_sub_auto">#B8AFA2</color>
+    <color name="wg_divider_auto">#3C362F</color>
+    <color name="wg_accent_default">#57A8A0</color>
+</resources>
