@@ -290,6 +290,7 @@ fun RecordSheet(
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Arrow("اليوم السابق", IconPaths.PrevDay) { date = date.minusDays(1) }
+                    var confirmDropShift by remember { mutableStateOf(false) }
                     TextButton(
                         onClick = {
                             DatePickerDialog(
@@ -298,7 +299,9 @@ fun RecordSheet(
                                 date.year,
                                 date.monthValue - 1,
                                 date.dayOfMonth
-                            ).show()
+                            ).apply {
+                                datePicker.maxDate = System.currentTimeMillis()
+                            }.show()
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
@@ -308,7 +311,13 @@ fun RecordSheet(
                             style = AppType.Body.copy(fontWeight = FontWeight.Bold)
                         )
                     }
-                    Arrow("اليوم التالي", IconPaths.NextDay) { if (date < today) date = date.plusDays(1) }
+                    IconButton(
+                        onClick = { if (date < today) date = date.plusDays(1) },
+                        enabled = date < today,
+                        modifier = Modifier.semantics { contentDescription = "اليوم التالي" }
+                    ) {
+                        Glyph(IconPaths.NextDay, color = if (date < today) p.ink else p.edge)
+                    }
                     Spacer(Modifier.weight(1f))
                     if (edit != null) {
                         TextButton(
@@ -323,9 +332,28 @@ fun RecordSheet(
                     }
                     if (shift != null) {
                         TextButton(
-                            onClick = shifts::drop,
-                            modifier = Modifier.heightIn(min = 48.dp)
+                            onClick = { confirmDropShift = true },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("drop_shift_button")
                         ) { Text("ألغِ الوردية", color = p.red, style = AppType.Body.copy(fontWeight = FontWeight.Bold)) }
+                    }
+                    if (confirmDropShift) {
+                        AlertDialog(
+                            onDismissRequest = { confirmDropShift = false },
+                            containerColor = p.card,
+                            titleContentColor = p.ink,
+                            textContentColor = p.ink,
+                            title = { Text("إلغاء الوردية الجارية؟", style = AppType.Section) },
+                            text = { Text("سيتم حذف وقت الدخول الحالي دون حفظ سجل عمل (يمكنك التراجع بعد ذلك مباشرة).", style = AppType.Body) },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = { confirmDropShift = false; shifts.drop() },
+                                    modifier = Modifier.testTag("confirm_drop_shift_button")
+                                ) { Text("إلغاء الوردية", color = p.red, fontWeight = FontWeight.Bold) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmDropShift = false }) { Text("رجوع", color = p.sub) }
+                            }
+                        )
                     }
                 }
 
@@ -359,8 +387,8 @@ fun RecordSheet(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
                                 ) {
-                                    Text(title, color = p.sub, style = AppType.Label)
-                                    Text(text, style = AppType.Section.tabular().copy(fontSize = 19.sp))
+                                    Text(title, color = p.sub, style = AppType.Label, maxLines = 1)
+                                    Text(text, style = AppType.Section.tabular().copy(fontSize = 19.sp), maxLines = 1)
                                 }
                             }
                         }

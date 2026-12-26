@@ -131,6 +131,10 @@ object WifiSuggestionNotifier {
 }
 
 class WifiSuggestionReceiver : BroadcastReceiver() {
+    companion object {
+        private val actionMutex = kotlinx.coroutines.sync.Mutex()
+    }
+
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val app = context.applicationContext
@@ -144,26 +148,49 @@ class WifiSuggestionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                when (action) {
-                    WifiSuggestionNotifier.ACTION_ADD_FROM_NOTIF -> {
-                        val date = intent.getStringExtra(WifiSuggestionNotifier.EXTRA_DATE).orEmpty()
-                        val startMs = intent.getLongExtra(WifiSuggestionNotifier.EXTRA_START_MS, 0L)
-                        val endMs = intent.getLongExtra(WifiSuggestionNotifier.EXTRA_END_MS, 0L)
-                        if (date.isNotBlank() && startMs > 0L && endMs > startMs) {
-                            val repo = EarningRepository.get(app)
-                            val settings = repo.readSettings()
-                            val rec = WifiLogic.recordFromSession(date, startMs, endMs, breakMins = 0, rate = settings.defaultRate)
-                            repo.putRecord(rec)
-                            Probe.markDone(app, keys)
-                            WidgetUpdater.syncFromRoomBlocking(app)
+                actionMutex.lock()
+                try {
+                    when (action) {
+                        WifiSuggestionNotifier.ACTION_ADD_FROM_NOTIF -> {
+                            val date = intent.getStringExtra(WifiSuggestionNotifier.EXTRA_DATE).orEmpty()
+                            val startMs = intent.getLongExtra(WifiSuggestionNotifier.EXTRA_START_MS, 0L)
+                            val endMs = intent.getLongExtra(WifiSuggestionNotifier.EXTRA_END_MS, 0L)
+                            val done = Probe.doneKeys(app)
+                            val alreadyDone = keys.isNotEmpty() && keys.all { it in done }
+                            if (!alreadyDone && date.isNotBlank() && startMs > 0L && endMs > startMs) {
+                                val repo = EarningRepository.get(app)
+                                val settings = repo.readSettings()
+                                val snap = repo.loadSnapshot()
+                                val rec = WifiLogic.recordFromSession(date, startMs, endMs, breakMins = 0, rate = settings.defaultRate)
+                                val activeShift = repo.readActiveShift()
+                                val overlap = snap?.let {
+                                    Money.findOverlap(
+                                        records = it.records,
+                                        editN = null,
+                                        date = rec.date,
+                                        start = rec.startTime,
+                                        end = rec.endTime,
+                                        activeShift = activeShift,
+                                        nowTime = WifiLogic.formatHm(System.currentTimeMillis())
+                                    )
+                                }
+                                if (rec.mins >= 1.0 && overlap == null) {
+                                    repo.putRecord(rec)
+                                    DropboxSyncManager.markLocalDirtyAndScheduleUpload(app)
+                                    WidgetUpdater.syncFromRoomBlocking(app)
+                                }
+                                Probe.markDone(app, keys)
+                            }
+                            WifiSuggestionNotifier.dismiss(app)
                         }
-                        WifiSuggestionNotifier.dismiss(app)
-                    }
 
-                    WifiSuggestionNotifier.ACTION_SKIP_FROM_NOTIF -> {
-                        Probe.markSkipped(app, keys)
-                        WifiSuggestionNotifier.dismiss(app)
+                        WifiSuggestionNotifier.ACTION_SKIP_FROM_NOTIF -> {
+                            Probe.markSkipped(app, keys)
+                            WifiSuggestionNotifier.dismiss(app)
+                        }
                     }
+                } finally {
+                    actionMutex.unlock()
                 }
             } catch (e: Exception) {
                 ErrorLog.record(app, "wifi_suggest:$action", e)

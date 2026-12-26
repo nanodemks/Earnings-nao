@@ -193,7 +193,7 @@ object Backup {
 
     fun parse(text: String): Snapshot {
         val d = JSONObject(text.removePrefix("\uFEFF"))
-        val current = d.getJSONArray("items").objects()
+        val current = d.optJSONArray("items").objects()
         val records = mutableListOf<RecordRow>()
         val payments = mutableListOf<PaymentRow>()
         val pays = mutableListOf<PayRow>()
@@ -284,7 +284,7 @@ object Backup {
             items = liveJobs.count { it.batch == 0L },
             archivedItems = liveJobs.count { it.batch != 0L },
             archivedRecords = s.records.count { it.batch != 0L },
-            trash = s.records.count { it.deletedAt > 0 },
+            trash = s.records.count { it.deletedAt > 0 } + s.jobs.count { it.deletedAt > 0 },
             payments = s.payments.map { Payment(it.paidAt, it.due, it.received) },
             oddRates = s.oddRates
         )

@@ -687,7 +687,7 @@ object WifiLogic {
     ): RecordRow {
         val safeRate = rate.coerceIn(1, 10_000)
         val rawMins = ((endMs - startMs).coerceAtLeast(0L) / 60_000.0)
-        val safeBreak = breakMins.coerceAtLeast(0).toDouble().let { if (it >= rawMins) 0.0 else it }
+        val safeBreak = breakMins.coerceAtLeast(0).toDouble().coerceAtMost(rawMins)
         val netMins = maxOf(0.0, rawMins - safeBreak)
         val roundedNet = kotlin.math.round(netMins * 10.0) / 10.0
         return RecordRow(

@@ -7,11 +7,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -64,9 +67,13 @@ fun LockScreen(
         }
     }
 
+    var bioSignal by remember { mutableStateOf<CancellationSignal?>(null) }
+    var bioAutoPrompted by rememberSaveable { mutableStateOf(false) }
+
     fun triggerBio() {
         if (!bioReady || lockWaitSec > 0) return
-        BiometricHelper.authenticate(
+        bioSignal?.cancel()
+        bioSignal = BiometricHelper.authenticate(
             context = context,
             onSuccess = {
                 securityPrefs.resetPinFailures()
@@ -78,9 +85,9 @@ fun LockScreen(
         )
     }
 
-    var bioSignal by remember { mutableStateOf<CancellationSignal?>(null) }
     DisposableEffect(bioReady) {
-        if (bioReady && securityPrefs.pinLockUntilMs <= System.currentTimeMillis()) {
+        if (bioReady && !bioAutoPrompted && securityPrefs.pinLockUntilMs <= System.currentTimeMillis()) {
+            bioAutoPrompted = true
             bioSignal = BiometricHelper.authenticate(
                 context = context,
                 onSuccess = {
@@ -140,14 +147,17 @@ fun LockScreen(
         Modifier
             .fillMaxSize()
             .background(p.bg)
-            .systemBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .systemBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
         Column(
-            Modifier.widthIn(max = 340.dp).fillMaxWidth(),
+            Modifier
+                .widthIn(max = 340.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Box(
                 Modifier

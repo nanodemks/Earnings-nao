@@ -33,31 +33,59 @@ fun SummaryScreen(
 ) {
     val p = LocalPalette.current
     val context = LocalContext.current
-    val today = remember { LocalDate.now() }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val now = LocalDate.now()
+                if (now != today) today = now
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val currency = data?.currency ?: "DH"
     val allRecords = remember(data) { data?.records.orEmpty() }
     val allJobs = remember(data) { data?.jobs.orEmpty() }
     val liveOldIds = remember(allRecords) { Jobs.liveRecordOldIds(allRecords) }
     val liveSummary = remember(data) { data?.let(Backup::summarize) }
 
-    var mode by remember { mutableStateOf(SummaryMode.CURRENT) }
+    var modeName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SummaryMode.CURRENT.name) }
+    val mode = remember(modeName) { runCatching { SummaryMode.valueOf(modeName) }.getOrDefault(SummaryMode.CURRENT) }
     var subTab by remember { mutableStateOf(SummarySubTab.WORK) }
     var balanceRange by remember { mutableStateOf(BalanceRange.CURRENT) }
     var breakdownKind by remember { mutableStateOf(ItemsBreakdownKind.PROBLEM) }
     var shareRequest by remember { mutableStateOf<ShareRequest?>(null) }
 
+    var fromDateKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var toDateKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var userEditedRange by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+
     val initialRange = remember(allRecords, today) {
-        Analytics.defaultRangeFor(SummaryMode.CURRENT, allRecords, today)
+        Analytics.defaultRangeFor(mode, allRecords, today)
     }
-    var fromDate by remember { mutableStateOf(initialRange.first) }
-    var toDate by remember { mutableStateOf(initialRange.second) }
+    LaunchedEffect(data, mode, today, userEditedRange) {
+        if (!userEditedRange && mode != SummaryMode.CUSTOM) {
+            val r = Analytics.defaultRangeFor(mode, allRecords, today)
+            fromDateKey = r.first?.toString().orEmpty()
+            toDateKey = r.second?.toString().orEmpty()
+        }
+    }
+    val fromDate: LocalDate? = remember(fromDateKey, initialRange) {
+        fromDateKey.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: initialRange.first
+    }
+    val toDate: LocalDate? = remember(toDateKey, initialRange) {
+        toDateKey.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: initialRange.second
+    }
 
     fun selectMode(next: SummaryMode) {
-        mode = next
+        modeName = next.name
+        userEditedRange = next == SummaryMode.CUSTOM
         if (next != SummaryMode.CUSTOM) {
             val r = Analytics.defaultRangeFor(next, allRecords, today)
-            fromDate = r.first
-            toDate = r.second
+            fromDateKey = r.first?.toString().orEmpty()
+            toDateKey = r.second?.toString().orEmpty()
         }
     }
 
@@ -66,7 +94,8 @@ fun SummaryScreen(
         DatePickerDialog(
             context,
             { _, y, m, d ->
-                mode = SummaryMode.CUSTOM
+                modeName = SummaryMode.CUSTOM.name
+                userEditedRange = true
                 onPicked(LocalDate.of(y, m + 1, d))
             },
             base.year,
@@ -131,9 +160,9 @@ fun SummaryScreen(
                             } else {
                                 val sub = when {
                                     mode == SummaryMode.ALL -> "كل الفترات"
-                                    fromDate != null && toDate != null -> "من ${fromDate!!.format(day)} إلى ${toDate!!.format(day)}"
-                                    fromDate != null -> "من ${fromDate!!.format(day)}"
-                                    toDate != null -> "حتى ${toDate!!.format(day)}"
+                                    fromDate != null && toDate != null -> "من ${fromDate.format(day)} إلى ${toDate.format(day)}"
+                                    fromDate != null -> "من ${fromDate.format(day)}"
+                                    toDate != null -> "حتى ${toDate.format(day)}"
                                     else -> mode.label
                                 }
                                 shareRequest = ShareRequest(
@@ -209,13 +238,13 @@ fun SummaryScreen(
                             label = "من",
                             date = fromDate,
                             modifier = Modifier.weight(1f).testTag("summary_from_date"),
-                            onClick = { pickDate(fromDate) { fromDate = it } }
+                            onClick = { pickDate(fromDate) { fromDateKey = it.toString() } }
                         )
                         DateRangeChip(
                             label = "إلى",
                             date = toDate,
                             modifier = Modifier.weight(1f).testTag("summary_to_date"),
-                            onClick = { pickDate(toDate) { toDate = it } }
+                            onClick = { pickDate(toDate) { toDateKey = it.toString() } }
                         )
                     }
                 }

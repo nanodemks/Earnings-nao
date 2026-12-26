@@ -7,14 +7,16 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val decimalFormat = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
+private val decimalFormat = ThreadLocal.withInitial {
+    DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
+}
 internal val day = DateTimeFormatter.ofPattern("EEEE، d MMMM", Locale.forLanguageTag("ar"))
 internal val fullDay = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
 
 internal object Money {
     fun cents(value: Double): Long = Math.round(value * 100.0)
 
-    fun formatNum(cents: Long): String = decimalFormat.format(cents / 100.0)
+    fun formatNum(cents: Long): String = (decimalFormat.get() ?: DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))).format(cents / 100.0)
 
     fun format(cents: Long, currency: String): String = ltr("${formatNum(cents)} $currency")
 

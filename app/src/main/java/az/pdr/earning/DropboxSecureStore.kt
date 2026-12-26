@@ -37,7 +37,9 @@ object DropboxSecureStore {
     private const val M_LAST_REMOTE_MOD = "last_remote_mod"
     private const val M_LAST_ERROR = "last_error"
     private const val M_DEFERRED = "deferred"
+    private const val M_DEFERRED_REV = "deferred_rev"
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
@@ -167,7 +169,18 @@ object DropboxSecureStore {
     fun setLastError(context: Context, err: String) = meta(context).edit().putString(M_LAST_ERROR, err).apply()
 
     fun isDeferred(context: Context): Boolean = meta(context).getBoolean(M_DEFERRED, false)
-    fun setDeferred(context: Context, deferred: Boolean) = meta(context).edit().putBoolean(M_DEFERRED, deferred).apply()
+    fun deferredRev(context: Context): String = meta(context).getString(M_DEFERRED_REV, "").orEmpty()
+    fun setDeferred(context: Context, deferred: Boolean) {
+        val edit = meta(context).edit().putBoolean(M_DEFERRED, deferred)
+        if (!deferred) edit.remove(M_DEFERRED_REV)
+        edit.apply()
+    }
+    fun setDeferredForRev(context: Context, rev: String) {
+        meta(context).edit()
+            .putBoolean(M_DEFERRED, true)
+            .putString(M_DEFERRED_REV, rev)
+            .apply()
+    }
 
     fun clearTokensAndSession(context: Context) {
         putSecret(context, S_ACCESS_TOKEN, "")
@@ -182,6 +195,7 @@ object DropboxSecureStore {
             .remove(M_LAST_REMOTE_MOD)
             .remove(M_LAST_ERROR)
             .remove(M_DEFERRED)
+            .remove(M_DEFERRED_REV)
             .putBoolean(M_LOCAL_DIRTY, false)
             .apply()
     }

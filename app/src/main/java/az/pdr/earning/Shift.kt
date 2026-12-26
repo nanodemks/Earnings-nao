@@ -24,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class Shift(val date: String, val start: String, val brk: Double = 0.0, val breakAt: Long = 0) {
     fun began() = LocalDateTime.of(LocalDate.parse(date), LocalTime.parse(start))
@@ -35,7 +37,7 @@ data class Shift(val date: String, val start: String, val brk: Double = 0.0, val
 fun workedMins(start: String, end: String, brk: Int): Int {
     val a = LocalTime.parse(start).toSecondOfDay() / 60
     val b = LocalTime.parse(end).toSecondOfDay() / 60
-    return (if (b > a) b - a else b + 1440 - a) - brk
+    return maxOf(0, (if (b > a) b - a else b + 1440 - a) - brk)
 }
 
 fun clock(mins: Int): String = "%02d:%02d".format(Locale.US, mins / 60, mins % 60)
@@ -47,6 +49,7 @@ class ShiftState(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("shift", Context.MODE_PRIVATE)
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveMutex = Mutex()
     var shift by mutableStateOf(readLegacy())
         private set
     var undo by mutableStateOf<Undo?>(null)
@@ -54,7 +57,9 @@ class ShiftState(context: Context) {
 
     private fun readLegacy(): Shift? {
         val date = prefs.getString("date", null) ?: return null
-        return Shift(date, prefs.getString("start", "")!!, prefs.getFloat("brk", 0f).toDouble(), prefs.getLong("breakAt", 0))
+        val start = prefs.getString("start", null).orEmpty()
+        if (start.isBlank()) return null
+        return Shift(date, start, prefs.getFloat("brk", 0f).toDouble(), prefs.getLong("breakAt", 0))
     }
 
     fun applyFromDb(value: Shift?) {
@@ -64,9 +69,11 @@ class ShiftState(context: Context) {
     fun put(value: Shift?) {
         shift = value
         ioScope.launch {
-            runCatching {
-                EarningRepository.get(appContext).saveActiveShift(value)
-                WidgetUpdater.syncFromRoomBlocking(appContext)
+            saveMutex.withLock {
+                runCatching {
+                    EarningRepository.get(appContext).saveActiveShift(value)
+                    WidgetUpdater.syncFromRoomBlocking(appContext)
+                }
             }
         }
     }
@@ -85,8 +92,14 @@ class ShiftState(context: Context) {
 
     fun setStart(start: String) {
         val s = shift ?: return
-        var next = s.copy(start = start)
-        if (next.began() > System.currentTimeMillis()) next = next.copy(date = LocalDate.parse(s.date).minusDays(1).toString())
+        val now = System.currentTimeMillis()
+        val today = LocalDate.now()
+        val candidateToday = s.copy(date = today.toString(), start = start)
+        var next = if (candidateToday.began() <= now) {
+            candidateToday
+        } else {
+            s.copy(date = today.minusDays(1).toString(), start = start)
+        }
         if (next.breakAt > 0) next = next.copy(breakAt = maxOf(next.breakAt, next.began()))
         put(next)
     }

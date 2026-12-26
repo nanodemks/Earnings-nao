@@ -73,7 +73,7 @@ internal fun WeekHoursChart(comparison: WeekComparison) {
             }
 
             Row(
-                Modifier.fillMaxWidth().height(126.dp),
+                Modifier.fillMaxWidth().heightIn(min = 126.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
@@ -86,7 +86,7 @@ internal fun WeekHoursChart(comparison: WeekComparison) {
                         else -> p.ink.copy(alpha = 0.72f)
                     }
                     Column(
-                        Modifier.weight(1f).fillMaxHeight(),
+                        Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Bottom
                     ) {

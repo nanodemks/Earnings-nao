@@ -143,12 +143,36 @@ fun ImportScreen(
         file = null
         message = ""
         passwordError = ""
-        runCatching {
-            val text = context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
-            if (Backup.isEncrypted(text)) locked = text else load(text, null)
-        }.onFailure {
-            message = "تعذرت قراءة الملف. اختر ملف earnings-backup."
-            messageIsError = true
+        busy = true
+        scope.launch {
+            val readRes = withContext(Dispatchers.IO) {
+                runCatching {
+                    val maxBytes = 25L * 1024L * 1024L
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("تعذر فتح الملف")
+                    stream.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > maxBytes) throw IllegalArgumentException("حجم الملف كبير جداً (الحد الأقصى 25 ميجابايت)")
+                            out.write(buf, 0, n)
+                        }
+                        out.toString(Charsets.UTF_8.name())
+                    }
+                }
+            }
+            busy = false
+            readRes.onSuccess { text ->
+                if (Backup.isEncrypted(text)) locked = text else load(text, null)
+            }.onFailure { err ->
+                message = err.message?.takeIf { it.contains("25 ميجابايت") }
+                    ?: "تعذرت قراءة الملف. اختر ملف earnings-backup."
+                messageIsError = true
+            }
         }
     }
 

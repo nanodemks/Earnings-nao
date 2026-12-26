@@ -21,6 +21,7 @@ object BackupCryptoStore {
     private const val KEY_CIPHER = "pw_cipher"
     private const val KEY_IV = "pw_iv"
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
@@ -59,6 +60,8 @@ object BackupCryptoStore {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, dec.decode(ivStr)))
             String(cipher.doFinal(dec.decode(ctStr)), Charsets.UTF_8)
+        }.onFailure {
+            ErrorLog.record(context, "BackupCryptoRead", it)
         }.getOrNull()
     }
 

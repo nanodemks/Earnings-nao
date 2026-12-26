@@ -133,8 +133,11 @@ object Probe {
 
         val edit = prefs(c).edit()
             .putString(K_NETWORKS, WifiLogic.encodeNetworks(current))
-            .putStringSet("works", legacySet(c, "works") + p.save())
-        if (hasName) edit.putStringSet("names", legacySet(c, "names") + name.trim())
+        if (hasName) {
+            edit.putStringSet("names", legacySet(c, "names") + name.trim())
+        } else {
+            edit.putStringSet("works", legacySet(c, "works") + p.save())
+        }
         edit.apply()
         return true
     }
@@ -143,12 +146,13 @@ object Probe {
         val current = workNetworks(c).filterNot { it.id == id }
         val names = legacySet(c, "names") - id
         val works = legacySet(c, "works") - id
-        prefs(c).edit()
+        val edit = prefs(c).edit()
             .putString(K_NETWORKS, WifiLogic.encodeNetworks(current))
             .putStringSet("names", names)
-            .putStringSet("works", works)
+            .putStringSet("works", if (current.isEmpty()) emptySet() else works)
             .remove("state")
-            .apply()
+        if (current.isEmpty()) edit.putStringSet("names", emptySet())
+        edit.apply()
     }
 
     fun forgetWorks(c: Context) {

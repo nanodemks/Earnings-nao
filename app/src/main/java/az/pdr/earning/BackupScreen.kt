@@ -826,8 +826,10 @@ fun BackupScreen(
                                     val repo = EarningRepository.get(context)
                                     data?.let { BackupManager.saveLocalBackup(context, it, BackupKind.SAFETY) }
                                     repo.replaceAll(preview.snapshot, preview.rawJson)
+                                    repo.readSettings()
                                 }
-                            }.onSuccess {
+                            }.onSuccess { restoredSettings ->
+                                appPrefs.applyFromSettings(restoredSettings)
                                 busy = false
                                 val wgRestored = WidgetConfig.parseFromBackupJson(preview.rawJson, WidgetPrefs(context).loadConfig())
                                 if (wgRestored != null) {

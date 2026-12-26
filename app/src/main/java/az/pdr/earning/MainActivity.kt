@@ -45,6 +45,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -135,7 +136,9 @@ class MainActivity : ComponentActivity() {
         applySecureFlag()
         WatchService.start(this, "فتح")
         refreshProbe()
-        DropboxSyncManager.checkOnAppOpen(this)
+        if (!locked) {
+            DropboxSyncManager.checkOnAppOpen(this)
+        }
     }
 
     private fun captureOAuthRedirect(incoming: Intent?): Boolean {
@@ -196,15 +199,18 @@ class MainActivity : ComponentActivity() {
 
             // One-time legacy SharedPreferences migration -> Room v2 tables + 30-day trash auto-clean
             LaunchedEffect(Unit) {
-                withContext(Dispatchers.IO) {
+                val settings = withContext(Dispatchers.IO) {
                     runCatching {
                         repository.bootstrapLegacyData(appPrefs)
-                        val settings = repository.readSettings()
-                        appPrefs.applyFromSettings(settings)
-                        if (settings.trashAutoClean) {
+                        val loaded = repository.readSettings()
+                        if (loaded.trashAutoClean) {
                             repository.purgeExpiredTrash()
                         }
-                    }
+                        loaded
+                    }.getOrNull()
+                }
+                if (settings != null) {
+                    appPrefs.applyFromSettings(settings)
                 }
                 bootstrapped = true
             }
@@ -274,11 +280,27 @@ class MainActivity : ComponentActivity() {
             }
 
             // Keep home-screen widgets, live shift notification, overdue alarm, and app shortcuts synced with Room v3
-            val widgetSyncKey = Triple(
-                data?.hashCode() ?: 0,
+            val widgetSyncKey = remember(
+                data?.records?.size,
+                data?.records?.count { it.deletedAt == 0L },
+                data?.jobs?.count { it.deletedAt == 0L },
+                data?.payments?.size,
+                data?.carry,
+                data?.currency,
+                data?.defaultRate,
                 shifts.shift,
-                "${appPrefs.accentColorHex}_${appPrefs.hideDueAmount}_${appPrefs.featureItems}_${appPrefs.alertHours}_${appPrefs.accentMode.key}"
-            )
+                appPrefs.accentColorHex,
+                appPrefs.hideDueAmount,
+                appPrefs.featureItems,
+                appPrefs.alertHours,
+                appPrefs.accentMode.key
+            ) {
+                val sumKey = data?.let {
+                    val s = Backup.summarize(it)
+                    "${s.due}_${it.records.size}_${it.jobs.size}_${it.payments.size}_${it.currency}_${it.defaultRate}"
+                }.orEmpty()
+                "${sumKey}|${shifts.shift}|${appPrefs.accentColorHex}|${appPrefs.hideDueAmount}|${appPrefs.featureItems}|${appPrefs.alertHours}|${appPrefs.accentMode.key}"
+            }
             LaunchedEffect(bootstrapped, widgetSyncKey) {
                 if (!bootstrapped) return@LaunchedEffect
                 delay(180)
@@ -302,7 +324,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val dbxState by DropboxSyncManager.uiState.collectAsState()
+            val dbxState by DropboxSyncManager.uiState.collectAsStateWithLifecycle()
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val swipeThresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
 
             AppTheme(
                 themeMode = appPrefs.themeMode,
@@ -319,23 +343,23 @@ class MainActivity : ComponentActivity() {
                         onUnlocked = {
                             SessionLockState.unlocked = true
                             locked = false
+                            DropboxSyncManager.checkOnAppOpen(this@MainActivity)
                         }
                     )
                 } else {
                     val isMainTab = route in mainTabRoutes
                     val swipeModifier = if (isMainTab && appPrefs.featureSwipeTabs) {
-                        Modifier.pointerInput(route) {
+                        Modifier.pointerInput(route, swipeThresholdPx) {
                             var dragTotal = 0f
                             detectHorizontalDragGestures(
                                 onDragStart = { dragTotal = 0f },
                                 onHorizontalDrag = { _, dragAmount -> dragTotal += dragAmount },
                                 onDragEnd = {
                                     val idx = mainTabRoutes.indexOf(route)
-                                    val threshold = 110f
                                     // RTL layout: dragging right moves to next tab; dragging left moves to previous tab
-                                    if (dragTotal > threshold && idx < mainTabRoutes.lastIndex) {
+                                    if (dragTotal > swipeThresholdPx && idx < mainTabRoutes.lastIndex) {
                                         navigate(mainTabRoutes[idx + 1])
-                                    } else if (dragTotal < -threshold && idx > 0) {
+                                    } else if (dragTotal < -swipeThresholdPx && idx > 0) {
                                         navigate(mainTabRoutes[idx - 1])
                                     }
                                     dragTotal = 0f
@@ -593,7 +617,7 @@ class MainActivity : ComponentActivity() {
                             review = pendingReview,
                             busy = dbxState.busy,
                             onKeepLocal = { DropboxSyncManager.resolveKeepLocal(context) },
-                            onKeepCloud = { DropboxSyncManager.resolveKeepCloud(context, onApplied = { version++ }) },
+                            onKeepCloud = { DropboxSyncManager.resolveKeepCloud(context, onApplied = {}) },
                             onDefer = { DropboxSyncManager.deferReview(context) }
                         )
                     }

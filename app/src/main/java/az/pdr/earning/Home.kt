@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.util.Locale
@@ -67,7 +68,7 @@ fun Home(
     val p = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val dbxState by DropboxSyncManager.uiState.collectAsState()
+    val dbxState by DropboxSyncManager.uiState.collectAsStateWithLifecycle()
 
     var adding by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<RecordRow?>(null) }

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.YearMonth
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CalendarScreen(
     data: Snapshot?,
@@ -40,8 +41,19 @@ fun CalendarScreen(
     val p = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val today = remember { LocalDate.now() }
-    val currentMonth = remember { YearMonth.from(today) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val now = LocalDate.now()
+                if (now != today) today = now
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val currentMonth = remember(today) { YearMonth.from(today) }
     var activeMonth by remember { mutableStateOf(currentMonth) }
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
     var wifiVersion by remember { mutableIntStateOf(0) }
@@ -200,7 +212,7 @@ fun CalendarScreen(
                                 ) {
                                     week.forEach { cell ->
                                         if (cell == null) {
-                                            Spacer(Modifier.weight(1f).height(56.dp))
+                                            Spacer(Modifier.weight(1f).heightIn(min = 56.dp))
                                         } else {
                                             CalendarCell(
                                                 cell = cell,
@@ -215,10 +227,10 @@ fun CalendarScreen(
 
                         HorizontalDivider(color = p.line)
 
-                        Row(
+                        FlowRow(
                             Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             LegendItem("ساعات", p.green)
                             LegendItem("عن بعد", p.ink)

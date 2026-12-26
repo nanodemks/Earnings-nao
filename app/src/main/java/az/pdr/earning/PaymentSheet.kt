@@ -46,9 +46,12 @@ fun ReceivePaymentSheet(
     val latestWork = remember(currentRecords) { Batches.latestWorkDate(currentRecords) }
     val migration = remember(data) { Batches.planJobMigration(data.jobs, data.records) }
 
-    var paidDate by remember { mutableStateOf(LocalDate.now()) }
-    var amountText by remember { mutableStateOf(Money.formatNum(due).replace(",", "")) }
-    var note by remember { mutableStateOf("") }
+    var paidDateKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    val paidDate = remember(paidDateKey) { runCatching { LocalDate.parse(paidDateKey) }.getOrDefault(LocalDate.now()) }
+    var amountText by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf(Money.formatNum(due.coerceAtLeast(0L)).replace(",", ""))
+    }
+    var note by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var warnDate by remember { mutableStateOf(false) }
     var confirmClose by remember { mutableStateOf(false) }
@@ -114,7 +117,7 @@ fun ReceivePaymentSheet(
                     onClick = {
                         DatePickerDialog(
                             context,
-                            { _, y, m, d -> paidDate = LocalDate.of(y, m + 1, d) },
+                            { _, y, m, d -> paidDateKey = LocalDate.of(y, m + 1, d).toString() },
                             paidDate.year,
                             paidDate.monthValue - 1,
                             paidDate.dayOfMonth

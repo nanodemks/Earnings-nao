@@ -108,12 +108,14 @@ object BackupManager {
         }
 
         var encrypted = false
+        var encryptionFallback = false
         val payload: String = if (appPrefs.encryptAutoBackups) {
             val pw = BackupCryptoStore.readPassword(context)
             if (!pw.isNullOrEmpty()) {
                 encrypted = true
                 Backup.encrypt(plainJson, pw)
             } else {
+                encryptionFallback = true
                 appPrefs.recordBackupError("كلمة سر التشفير غير متاحة، حُفظت النسخة بدون تشفير")
                 plainJson
             }
@@ -161,7 +163,8 @@ object BackupManager {
         }
 
         val ts = System.currentTimeMillis()
-        if ((kind == BackupKind.AUTO || kind == BackupKind.DAILY) &&
+        if (!encryptionFallback &&
+            (kind == BackupKind.AUTO || kind == BackupKind.DAILY) &&
             (treeStr.isBlank() || externalUri != null)
         ) {
             appPrefs.recordAutoBackup(ts)
@@ -304,7 +307,12 @@ object BackupManager {
             ?.mapNotNull { f ->
                 val kind = BackupKind.entries.firstOrNull { f.name.startsWith("${it.prefix}-") } ?: return@mapNotNull null
                 val encrypted = f.name.endsWith(".enc.json") || runCatching {
-                    Backup.isEncrypted(f.readText(Charsets.UTF_8))
+                    val head = f.bufferedReader(Charsets.UTF_8).use { r ->
+                        val buf = CharArray(256)
+                        val n = r.read(buf)
+                        if (n > 0) String(buf, 0, n) else ""
+                    }
+                    head.contains("\"enc\"") && !head.contains("\"enc\":0") && !head.contains("\"enc\": 0")
                 }.getOrDefault(false)
                 LocalBackupEntry(
                     fileName = f.name,

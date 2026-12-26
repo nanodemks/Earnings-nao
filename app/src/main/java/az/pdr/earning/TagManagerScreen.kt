@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -91,8 +92,13 @@ fun TagManagerScreen(
                     color = if (selected) p.card else p.chip,
                     contentColor = if (selected) p.ink else p.sub
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(label, style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                        Text(
+                            label,
+                            style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

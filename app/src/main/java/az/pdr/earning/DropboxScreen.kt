@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 
 @Composable
 fun DropboxScreen(
@@ -40,7 +42,7 @@ fun DropboxScreen(
     val p = LocalPalette.current
     val context = LocalContext.current
     val haptic = rememberLightHaptic()
-    val uiState by DropboxSyncManager.uiState.collectAsState()
+    val uiState by DropboxSyncManager.uiState.collectAsStateWithLifecycle()
 
     var hasAutoBackupPw by remember { mutableStateOf(BackupCryptoStore.hasPassword(context)) }
     var appKeyDraft by remember(uiState.effectiveAppKey, uiState.usingBuildKey) {
@@ -195,7 +197,7 @@ fun DropboxScreen(
                     Tap(
                         onClick = {
                             haptic()
-                            DropboxSyncManager.resolveKeepCloud(context, onApplied = onDataChanged)
+                            DropboxSyncManager.resolveKeepCloud(context, onApplied = {})
                         },
                         color = p.accent,
                         ink = p.onAccent,
@@ -720,16 +722,18 @@ fun DropboxConflictDialog(
 
 @Composable
 fun DropboxPasswordRetryDialog(
-    onSubmit: (String) -> String?,
+    onSubmit: suspend (String) -> String?,
     onDismiss: () -> Unit
 ) {
     val p = LocalPalette.current
+    val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         containerColor = p.card,
         titleContentColor = p.ink,
         textContentColor = p.ink,
@@ -747,6 +751,7 @@ fun DropboxPasswordRetryDialog(
                         draft = it
                         error = ""
                     },
+                    enabled = !busy,
                     singleLine = true,
                     label = { Text("كلمة السر") },
                     visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -758,6 +763,7 @@ fun DropboxPasswordRetryDialog(
                     trailingIcon = {
                         IconButton(
                             onClick = { visible = !visible },
+                            enabled = !busy,
                             modifier = Modifier.semantics { contentDescription = if (visible) "إخفاء" else "إظهار" }
                         ) {
                             Glyph(if (visible) IconPaths.EyeOff else IconPaths.Eye, size = 18.dp, color = p.sub)
@@ -769,15 +775,22 @@ fun DropboxPasswordRetryDialog(
         },
         confirmButton = {
             TextButton(
+                enabled = !busy,
                 onClick = {
-                    val err = onSubmit(draft)
-                    if (err != null) error = err
+                    busy = true
+                    error = ""
+                    val candidate = draft
+                    scope.launch {
+                        val err = onSubmit(candidate)
+                        busy = false
+                        if (err != null) error = err
+                    }
                 },
                 modifier = Modifier.testTag("dbx_retry_pw_confirm")
-            ) { Text("فتح الملف", color = p.accentText, fontWeight = FontWeight.Bold) }
+            ) { Text(if (busy) "جارٍ التحقق…" else "فتح الملف", color = p.accentText, fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("لاحقاً", color = p.sub) }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text("لاحقاً", color = p.sub) }
         }
     )
 }

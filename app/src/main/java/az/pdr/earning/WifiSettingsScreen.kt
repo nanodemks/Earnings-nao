@@ -49,6 +49,12 @@ fun WifiSettingsScreen(
     var showSuggestions by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     var armClearEvents by remember { mutableStateOf(false) }
+    LaunchedEffect(armClearEvents) {
+        if (armClearEvents) {
+            kotlinx.coroutines.delay(4000L)
+            armClearEvents = false
+        }
+    }
     var notifGranted by remember {
         mutableStateOf(context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
     }

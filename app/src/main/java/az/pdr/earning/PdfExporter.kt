@@ -71,15 +71,43 @@ internal object PdfExporter {
             ResourcesCompat.getFont(context, R.font.ibm_plex_sans_arabic)
         }.getOrNull() ?: Typeface.DEFAULT
 
-        val bgArgb = palette.bg.toArgb()
-        val cardArgb = palette.card.toArgb()
-        val tintArgb = palette.tint.toArgb()
-        val bandArgb = palette.band.toArgb()
-        val lineArgb = palette.line.toArgb()
-        val edgeArgb = palette.edge.toArgb()
-        val inkArgb = palette.ink.toArgb()
-        val subArgb = palette.sub.toArgb()
-        val greenArgb = palette.green.toArgb()
+        val pdfPalette = if (AppColorPalette.relativeLuminance(palette.bg.toArgb()) < 0.35) {
+            Palette(
+                bg = androidx.compose.ui.graphics.Color(0xFFF4F2EB),
+                card = androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+                ink = androidx.compose.ui.graphics.Color(0xFF151515),
+                sub = androidx.compose.ui.graphics.Color(0xFF52504A),
+                line = androidx.compose.ui.graphics.Color(0xFFE3E1DA),
+                edge = androidx.compose.ui.graphics.Color(0xFFC8C6BE),
+                chip = androidx.compose.ui.graphics.Color(0xFFE4E2DA),
+                band = androidx.compose.ui.graphics.Color(0xFFEEECE4),
+                tint = androidx.compose.ui.graphics.Color(0xFFF7F5EE),
+                red = androidx.compose.ui.graphics.Color(0xFFB82E18),
+                money = androidx.compose.ui.graphics.Color(0xFF006B38),
+                warn = androidx.compose.ui.graphics.Color(0xFFFCF0D0),
+                warnInk = androidx.compose.ui.graphics.Color(0xFF6B4600),
+                green = androidx.compose.ui.graphics.Color(0xFF00B862),
+                onGreen = androidx.compose.ui.graphics.Color(0xFF07190F),
+                amber = androidx.compose.ui.graphics.Color(0xFFD99800),
+                disabledBg = androidx.compose.ui.graphics.Color(0xFFE9E7E0),
+                disabledInk = androidx.compose.ui.graphics.Color(0xFF5F5D56),
+                accent = palette.accent,
+                onAccent = palette.onAccent,
+                accentSoft = androidx.compose.ui.graphics.Color(0xFFE4E2DA),
+                accentText = androidx.compose.ui.graphics.Color(0xFF151515)
+            )
+        } else {
+            palette
+        }
+        val bgArgb = pdfPalette.bg.toArgb()
+        val cardArgb = pdfPalette.card.toArgb()
+        val tintArgb = pdfPalette.tint.toArgb()
+        val bandArgb = pdfPalette.band.toArgb()
+        val lineArgb = pdfPalette.line.toArgb()
+        val edgeArgb = pdfPalette.edge.toArgb()
+        val inkArgb = pdfPalette.ink.toArgb()
+        val subArgb = pdfPalette.sub.toArgb()
+        val greenArgb = pdfPalette.green.toArgb()
 
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -260,7 +288,7 @@ internal object PdfExporter {
                     drawStatic(canvas, detailL, MARGIN + cAmt + 12f, y + 7f + titleL.height)
                 }
                 if (showPricesHeader && e.amount.isNotBlank()) {
-                    val ap = makePaint(baseTypeface, 9.8f, toneColor(e.tone, palette), bold = true)
+                    val ap = makePaint(baseTypeface, 9.8f, toneColor(e.tone, pdfPalette), bold = true)
                     drawStatic(canvas, staticRtlLayout(e.amount, ap, cAmt.toInt()), MARGIN + 8f, y + 7f)
                 }
                 y += rowH + 2f
@@ -268,23 +296,31 @@ internal object PdfExporter {
             y += 12f
         }
 
-        drawEntrySection("تفاصيل السجلات (${report.entries.size})", report.entries, showPricesHeader = true)
-        drawEntrySection(
-            "العناصر (${report.jobEntries.size})",
-            report.jobEntries,
-            showPricesHeader = report.jobEntries.any { it.amount.isNotBlank() }
-        )
+        val safeName = report.fileName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .replace("..", "")
+            .ifBlank { "report.pdf" }
+        val outFile = File(cleanShareDir(context), safeName)
+        try {
+            drawEntrySection("تفاصيل السجلات (${report.entries.size})", report.entries, showPricesHeader = true)
+            drawEntrySection(
+                "العناصر (${report.jobEntries.size})",
+                report.jobEntries,
+                showPricesHeader = report.jobEntries.any { it.amount.isNotBlank() }
+            )
 
-        finishCurrentPage(showFooter = true)
-
-        val outFile = File(cleanShareDir(context), report.fileName.ifBlank { "report.pdf" })
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
+            finishCurrentPage(showFooter = true)
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+        } finally {
+            doc.close()
+        }
         return outFile
     }
 
     fun writeCsvFile(context: Context, csvContent: String, fileName: String): File {
-        val outFile = File(cleanShareDir(context), fileName)
+        val safeName = fileName.substringAfterLast('/').substringAfterLast('\\').replace("..", "").ifBlank { "export.csv" }
+        val outFile = File(cleanShareDir(context), safeName)
         outFile.writeText(csvContent, Charsets.UTF_8)
         return outFile
     }

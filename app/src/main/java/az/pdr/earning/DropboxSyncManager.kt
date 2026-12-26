@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class DropboxConflictData(
     val isConflict: Boolean,
@@ -228,12 +229,19 @@ object DropboxSyncManager {
     }
 
     fun deferReview(context: Context) {
-        DropboxSecureStore.setDeferred(context, true)
+        val rev = _uiState.value.pendingReview?.remoteRev.orEmpty()
+        if (rev.isNotBlank()) DropboxSecureStore.setDeferredForRev(context, rev)
+        else DropboxSecureStore.setDeferred(context, true)
         refreshState(context)
     }
 
-    fun openReview() {
-        _uiState.value = _uiState.value.copy(deferred = false)
+    fun openReview(context: Context? = null) {
+        if (context != null) {
+            DropboxSecureStore.setDeferred(context, false)
+            refreshState(context)
+        } else {
+            _uiState.value = _uiState.value.copy(deferred = false)
+        }
     }
 
     fun markLocalDirtyAndScheduleUpload(context: Context) {
@@ -279,7 +287,7 @@ object DropboxSyncManager {
         scope.launch { checkAndSync(app, force = true) }
     }
 
-    fun retryDecryptWithPassword(context: Context, password: String): String? {
+    suspend fun retryDecryptWithPassword(context: Context, password: String): String? {
         val app = context.applicationContext
         val raw = pendingEncryptedPayload ?: return "لا يوجد ملف سحابي بانتظار فك التشفير"
         val rev = pendingRemoteRev.orEmpty()
@@ -287,10 +295,12 @@ object DropboxSyncManager {
         val clean = password.trim()
         if (clean.isEmpty()) return "أدخل كلمة السر"
 
-        val plain = runCatching { Backup.decrypt(raw, clean) }.getOrNull()
-            ?: return "كلمة السر غير صحيحة لهذا الملف السحابي"
-        val snap = runCatching { Backup.parse(plain) }.getOrNull()
-            ?: return "تعذرت قراءة محتوى الملف بعد فك التشفير"
+        val plain = withContext(Dispatchers.Default) {
+            runCatching { Backup.decrypt(raw, clean) }.getOrNull()
+        } ?: return "كلمة السر غير صحيحة لهذا الملف السحابي"
+        val snap = withContext(Dispatchers.Default) {
+            runCatching { Backup.parse(plain) }.getOrNull()
+        } ?: return "تعذرت قراءة محتوى الملف بعد فك التشفير"
 
         DropboxSecureStore.saveSyncPassword(app, clean)
         DropboxSecureStore.setLastError(app, "")
@@ -298,7 +308,7 @@ object DropboxSyncManager {
         pendingRemoteRev = null
         pendingRemoteModMs = 0L
 
-        scope.launch {
+        withContext(Dispatchers.IO) {
             val localSnap = EarningRepository.get(app).loadSnapshot()
             val localSummary = localSnap?.let {
                 SyncSnapshotSummary.fromSnapshot(it, deviceName(), System.currentTimeMillis())
@@ -380,7 +390,7 @@ object DropboxSyncManager {
                 refreshState(app, statusOverride = DropboxSyncStatus.UPLOADING, busy = true)
                 // Always keep non-chosen cloud copy as a local safety backup
                 BackupManager.saveRawSafetyBackup(app, review.rawRemoteEncrypted, "dbx-cloud")
-                val ok = performUploadLocked(app, expectedRev = review.remoteRev, forceOverwrite = true)
+                val ok = performUploadLocked(app, expectedRev = review.remoteRev, forceOverwrite = false)
                 if (ok) {
                     DropboxSecureStore.setDeferred(app, false)
                     _uiState.value = _uiState.value.copy(
@@ -422,7 +432,10 @@ object DropboxSyncManager {
                         pendingReview = null,
                         message = "استُعيدت النسخة السحابية وحُفظت نسخة أمان من الهاتف"
                     )
-                    onApplied()
+                    kotlinx.coroutines.withContext(Dispatchers.Main) {
+                        AppPrefs(app).applyFromSettings(repo.readSettings())
+                        onApplied()
+                    }
                 }.onFailure { err ->
                     val msg = "تعذرت استعادة النسخة السحابية: ${err.message ?: ""}"
                     DropboxSecureStore.setLastError(app, msg)
@@ -620,6 +633,10 @@ object DropboxSyncManager {
                 )
                 DropboxSecureStore.setLastRemoteInfo(app, remoteSummary.deviceName, remoteSummary.savedAtMs)
                 DropboxSecureStore.setLastError(app, "")
+                val deferredRev = DropboxSecureStore.deferredRev(app)
+                if (DropboxSecureStore.isDeferred(app) && deferredRev.isNotBlank() && deferredRev != dl.rev) {
+                    DropboxSecureStore.setDeferred(app, false)
+                }
                 _uiState.value = _uiState.value.copy(
                     needsPasswordRetry = false,
                     pendingReview = DropboxConflictData(

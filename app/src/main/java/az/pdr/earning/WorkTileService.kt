@@ -161,42 +161,50 @@ class WorkTileService : TileService() {
         val wp = WidgetPrefs(app)
         serviceScope.launch {
             try {
-                val repo = EarningRepository.get(app)
-                val shift = repo.readActiveShift()
-                val settings = repo.readSettings()
-                val nowMs = System.currentTimeMillis()
-                val target = WorkTileLogic.targetAction(shift)
-                val armedAction = TileAction.fromKey(wp.tileArmedAction())
-                val armedAt = wp.tileArmedAtMs()
+                tileMutex.lock()
+                try {
+                    val repo = EarningRepository.get(app)
+                    val shift = repo.readActiveShift()
+                    val settings = repo.readSettings()
+                    val nowMs = System.currentTimeMillis()
+                    val target = WorkTileLogic.targetAction(shift)
+                    val armedAction = TileAction.fromKey(wp.tileArmedAction())
+                    val armedAt = wp.tileArmedAtMs()
 
-                if (!WorkTileLogic.isArmedFor(target, armedAction, armedAt, nowMs)) {
-                    wp.setTileArmed(target.key, nowMs)
+                    if (!WorkTileLogic.isArmedFor(target, armedAction, armedAt, nowMs)) {
+                        wp.setTileArmed(target.key, nowMs)
+                        withContext(Dispatchers.Main) {
+                            scheduleRevert(WorkTileLogic.TILE_ARM_TIMEOUT_MS + 120L)
+                            renderTile(shift, target, nowMs, nowMs)
+                        }
+                        return@launch
+                    }
+
+                    wp.clearTileArmed()
+                    withContext(Dispatchers.Main) { mainHandler.removeCallbacks(revertRunnable) }
+
+                    val nextShift: Shift?
+                    if (target == TileAction.CLOCK_IN) {
+                        nextShift = WidgetLogic.newShift(nowMs)
+                        repo.saveActiveShift(nextShift)
+                    } else {
+                        if (shift != null) {
+                            val record = WidgetLogic.computeCheckoutRecord(shift, nowMs, settings.defaultRate)
+                            if (record.mins >= 1.0) {
+                                repo.putRecord(record)
+                                DropboxSyncManager.markLocalDirtyAndScheduleUpload(app)
+                            }
+                            repo.saveActiveShift(null)
+                        }
+                        nextShift = null
+                    }
+
+                    WidgetUpdater.syncFromRoomBlocking(app)
                     withContext(Dispatchers.Main) {
-                        scheduleRevert(WorkTileLogic.TILE_ARM_TIMEOUT_MS + 120L)
-                        renderTile(shift, target, nowMs, nowMs)
+                        renderTile(nextShift, TileAction.NONE, 0L, System.currentTimeMillis())
                     }
-                    return@launch
-                }
-
-                wp.clearTileArmed()
-                withContext(Dispatchers.Main) { mainHandler.removeCallbacks(revertRunnable) }
-
-                val nextShift: Shift?
-                if (target == TileAction.CLOCK_IN) {
-                    nextShift = WidgetLogic.newShift(nowMs)
-                    repo.saveActiveShift(nextShift)
-                } else {
-                    if (shift != null) {
-                        val record = WidgetLogic.computeCheckoutRecord(shift, nowMs, settings.defaultRate)
-                        repo.putRecord(record)
-                        repo.saveActiveShift(null)
-                    }
-                    nextShift = null
-                }
-
-                WidgetUpdater.syncFromRoomBlocking(app)
-                withContext(Dispatchers.Main) {
-                    renderTile(nextShift, TileAction.NONE, 0L, System.currentTimeMillis())
+                } finally {
+                    tileMutex.unlock()
                 }
             } catch (e: Exception) {
                 ErrorLog.record(app, "qs_tile_click", e)
@@ -221,6 +229,8 @@ class WorkTileService : TileService() {
     }
 
     companion object {
+        private val tileMutex = kotlinx.coroutines.sync.Mutex()
+
         fun requestUpdate(context: Context) {
             runCatching {
                 requestListeningState(

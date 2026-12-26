@@ -411,6 +411,10 @@ object ShiftNotificationManager {
 }
 
 class ShiftNotificationReceiver : BroadcastReceiver() {
+    companion object {
+        private val actionMutex = kotlinx.coroutines.sync.Mutex()
+    }
+
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val app = context.applicationContext
@@ -420,47 +424,55 @@ class ShiftNotificationReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val repo = EarningRepository.get(app)
-                val shift = repo.readActiveShift()
-                val settings = repo.readSettings()
-                when (action) {
-                    ShiftNotificationManager.ACTION_NOTIF_ARM_OUT -> {
-                        if (shift != null) {
-                            wp.setNotifConfirmAtMs(System.currentTimeMillis())
-                            ShiftNotificationManager.scheduleConfirmTimeout(app, wp)
+                actionMutex.lock()
+                try {
+                    val repo = EarningRepository.get(app)
+                    val shift = repo.readActiveShift()
+                    val settings = repo.readSettings()
+                    when (action) {
+                        ShiftNotificationManager.ACTION_NOTIF_ARM_OUT -> {
+                            if (shift != null) {
+                                wp.setNotifConfirmAtMs(System.currentTimeMillis())
+                                ShiftNotificationManager.scheduleConfirmTimeout(app, wp)
+                                ShiftNotificationManager.sync(app, shift, settings.alertHours)
+                            }
+                        }
+
+                        ShiftNotificationManager.ACTION_NOTIF_CANCEL_OUT,
+                        ShiftNotificationManager.ACTION_NOTIF_CONFIRM_TIMEOUT -> {
+                            wp.setNotifConfirmAtMs(0L)
+                            ShiftNotificationManager.cancelConfirmTimeout(app)
                             ShiftNotificationManager.sync(app, shift, settings.alertHours)
                         }
-                    }
 
-                    ShiftNotificationManager.ACTION_NOTIF_CANCEL_OUT,
-                    ShiftNotificationManager.ACTION_NOTIF_CONFIRM_TIMEOUT -> {
-                        wp.setNotifConfirmAtMs(0L)
-                        ShiftNotificationManager.cancelConfirmTimeout(app)
-                        ShiftNotificationManager.sync(app, shift, settings.alertHours)
-                    }
-
-                    ShiftNotificationManager.ACTION_NOTIF_CONFIRM_OUT -> {
-                        wp.setNotifConfirmAtMs(0L)
-                        ShiftNotificationManager.cancelConfirmTimeout(app)
-                        if (shift != null) {
-                            val record = WidgetLogic.computeCheckoutRecord(shift, System.currentTimeMillis(), settings.defaultRate)
-                            repo.putRecord(record)
-                            repo.saveActiveShift(null)
+                        ShiftNotificationManager.ACTION_NOTIF_CONFIRM_OUT -> {
+                            wp.setNotifConfirmAtMs(0L)
+                            ShiftNotificationManager.cancelConfirmTimeout(app)
+                            if (shift != null) {
+                                val record = WidgetLogic.computeCheckoutRecord(shift, System.currentTimeMillis(), settings.defaultRate)
+                                if (record.mins >= 1.0) {
+                                    repo.putRecord(record)
+                                    DropboxSyncManager.markLocalDirtyAndScheduleUpload(app)
+                                }
+                                repo.saveActiveShift(null)
+                            }
+                            WidgetUpdater.syncFromRoom(app)
                         }
-                        WidgetUpdater.syncFromRoom(app)
-                    }
 
-                    ShiftNotificationManager.ACTION_OVERDUE_ALARM -> {
-                        if (shift != null && wp.loadConfig().overdueAlertEnabled) {
-                            val shiftKey = "${shift.date}_${shift.start}"
-                            if (wp.lastOverdueAlertShiftKey() != shiftKey &&
-                                WidgetLogic.isOverdue(shift, System.currentTimeMillis(), settings.alertHours)
-                            ) {
-                                wp.setLastOverdueAlertShiftKey(shiftKey)
-                                ShiftNotificationManager.showOverdueNotification(app, shift, settings.alertHours)
+                        ShiftNotificationManager.ACTION_OVERDUE_ALARM -> {
+                            if (shift != null && wp.loadConfig().overdueAlertEnabled) {
+                                val shiftKey = "${shift.date}_${shift.start}"
+                                if (wp.lastOverdueAlertShiftKey() != shiftKey &&
+                                    WidgetLogic.isOverdue(shift, System.currentTimeMillis(), settings.alertHours)
+                                ) {
+                                    wp.setLastOverdueAlertShiftKey(shiftKey)
+                                    ShiftNotificationManager.showOverdueNotification(app, shift, settings.alertHours)
+                                }
                             }
                         }
                     }
+                } finally {
+                    actionMutex.unlock()
                 }
             } catch (e: Exception) {
                 ErrorLog.record(app, "notification:$action", e)

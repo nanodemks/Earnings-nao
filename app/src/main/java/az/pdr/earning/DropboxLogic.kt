@@ -162,9 +162,9 @@ object DropboxLogic {
         rawQuery.split('&').forEach { part ->
             val idx = part.indexOf('=')
             if (idx > 0) {
-                val k = URLDecoder.decode(part.substring(0, idx), StandardCharsets.UTF_8.name())
-                val v = URLDecoder.decode(part.substring(idx + 1), StandardCharsets.UTF_8.name())
-                out[k] = v
+                val k = runCatching { URLDecoder.decode(part.substring(0, idx), StandardCharsets.UTF_8.name()) }.getOrDefault("")
+                val v = runCatching { URLDecoder.decode(part.substring(idx + 1), StandardCharsets.UTF_8.name()) }.getOrDefault("")
+                if (k.isNotEmpty()) out[k] = v
             }
         }
         return out
@@ -264,8 +264,7 @@ object DropboxLogic {
     fun isConflictError(httpCode: Int, errorBody: String): Boolean {
         if (httpCode != 409) return false
         return errorBody.contains("conflict", ignoreCase = true) ||
-            errorBody.contains("incorrect_offset", ignoreCase = true) ||
-            !errorBody.contains("not_found", ignoreCase = true)
+            errorBody.contains("incorrect_offset", ignoreCase = true)
     }
 
     fun parseServerModifiedMs(isoString: String?): Long {
@@ -284,6 +283,7 @@ object DropboxLogic {
             mins < 60L -> "قبل $mins د"
             hours < 24L -> "قبل $hours س"
             days == 1L -> "أمس"
+            days == 2L -> "قبل يومين"
             days < 7L -> "قبل $days أيام"
             else -> LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault()).format(stampFmt)
         }

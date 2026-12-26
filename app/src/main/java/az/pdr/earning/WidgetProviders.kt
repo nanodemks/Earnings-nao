@@ -450,6 +450,10 @@ object WidgetUpdater {
 }
 
 class WidgetActionReceiver : BroadcastReceiver() {
+    companion object {
+        private val actionMutex = kotlinx.coroutines.sync.Mutex()
+    }
+
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val app = context.applicationContext
@@ -468,31 +472,38 @@ class WidgetActionReceiver : BroadcastReceiver() {
                         WidgetUpdater.refreshAll(app)
                     }
 
-                    WidgetUpdater.ACTION_TOGGLE -> {
-                        if (!wp.loadConfig().workEnabled) {
-                            WidgetUpdater.refreshAll(app)
-                            return@launch
-                        }
-                        val nowMs = System.currentTimeMillis()
-                        val armedAt = wp.armedAtMs()
-                        if (WidgetLogic.isArmed(armedAt, nowMs)) {
-                            wp.setArmedAtMs(0L)
-                            WidgetUpdater.cancelArmRevert(app)
-                            val repo = EarningRepository.get(app)
-                            val shift = repo.readActiveShift()
-                            val settings = repo.readSettings()
-                            if (shift == null) {
-                                repo.saveActiveShift(WidgetLogic.newShift(nowMs))
-                            } else {
-                                val record = WidgetLogic.computeCheckoutRecord(shift, nowMs, settings.defaultRate)
-                                repo.putRecord(record)
-                                repo.saveActiveShift(null)
+                    WidgetUpdater.ACTION_TOGGLE -> actionMutex.lock().let {
+                        try {
+                            if (!wp.loadConfig().workEnabled) {
+                                WidgetUpdater.refreshAll(app)
+                                return@let
                             }
-                            WidgetUpdater.syncFromRoomBlocking(app)
-                        } else {
-                            wp.setArmedAtMs(nowMs)
-                            WidgetUpdater.scheduleArmRevert(app, wp)
-                            WidgetUpdater.refreshAll(app)
+                            val nowMs = System.currentTimeMillis()
+                            val armedAt = wp.armedAtMs()
+                            if (WidgetLogic.isArmed(armedAt, nowMs)) {
+                                wp.setArmedAtMs(0L)
+                                WidgetUpdater.cancelArmRevert(app)
+                                val repo = EarningRepository.get(app)
+                                val shift = repo.readActiveShift()
+                                val settings = repo.readSettings()
+                                if (shift == null) {
+                                    repo.saveActiveShift(WidgetLogic.newShift(nowMs))
+                                } else {
+                                    val record = WidgetLogic.computeCheckoutRecord(shift, nowMs, settings.defaultRate)
+                                    if (record.mins >= 1.0) {
+                                        repo.putRecord(record)
+                                        DropboxSyncManager.markLocalDirtyAndScheduleUpload(app)
+                                    }
+                                    repo.saveActiveShift(null)
+                                }
+                                WidgetUpdater.syncFromRoomBlocking(app)
+                            } else {
+                                wp.setArmedAtMs(nowMs)
+                                WidgetUpdater.scheduleArmRevert(app, wp)
+                                WidgetUpdater.refreshAll(app)
+                            }
+                        } finally {
+                            actionMutex.unlock()
                         }
                     }
                 }

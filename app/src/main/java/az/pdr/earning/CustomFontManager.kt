@@ -81,7 +81,6 @@ object CustomFontManager {
             }
 
             val dest = fontFile(appContext)
-            if (dest.exists()) dest.delete()
             if (!temp.renameTo(dest)) {
                 temp.copyTo(dest, overwrite = true)
                 temp.delete()

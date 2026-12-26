@@ -12,6 +12,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class AppPrefs(context: Context) {
     private val appContext = context.applicationContext
@@ -206,10 +208,14 @@ class AppPrefs(context: Context) {
             .apply()
     }
 
+    private val syncMutex = Mutex()
+
     private fun syncToDb(transform: (SettingsData) -> SettingsData) {
         ioScope.launch {
-            runCatching { EarningRepository.get(appContext).updateSettings(transform) }
-                .onFailure { ErrorLog.record(appContext, "SettingsSync", it) }
+            syncMutex.withLock {
+                runCatching { EarningRepository.get(appContext).updateSettings(transform) }
+                    .onFailure { ErrorLog.record(appContext, "SettingsSync", it) }
+            }
         }
     }
 

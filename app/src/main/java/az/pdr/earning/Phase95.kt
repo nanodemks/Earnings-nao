@@ -126,7 +126,7 @@ object GlobalSearch {
         return j.dev.lowercase(Locale.ROOT).contains(q) ||
             j.pr.lowercase(Locale.ROOT).contains(q) ||
             j.date.lowercase(Locale.ROOT).contains(q) ||
-            (j.remote && "عن بعد".contains(q)) ||
+            (j.remote && q.length >= 2 && "عن بعد".contains(q)) ||
             amountText.contains(q) ||
             (batchPaidAt != null && batchPaidAt.lowercase(Locale.ROOT).contains(q))
     }

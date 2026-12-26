@@ -22,7 +22,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -119,8 +121,8 @@ fun WorkSettingsScreen(
                         color = if (selected) p.accent else p.chip,
                         contentColor = if (selected) p.onAccent else p.ink
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(ltr(code), style = AppType.Numeral)
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(ltr(code), style = AppType.Numeral, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -198,8 +200,8 @@ fun WorkSettingsScreen(
                         color = if (selected) p.accent else p.chip,
                         contentColor = if (selected) p.onAccent else p.ink
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(ltr("$hrs"), style = AppType.Numeral)
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(ltr("$hrs"), style = AppType.Numeral, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -388,14 +390,18 @@ fun ItemsSettingsScreen(
                 onCheckedChange = appPrefs::updateItemsSuggestionsEnabled
             )
             if (appPrefs.itemsSuggestionsEnabled) {
+                var sliderVal by remember(appPrefs.itemsSuggestionsLimit) {
+                    mutableFloatStateOf(appPrefs.itemsSuggestionsLimit.toFloat())
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("عدد الاقتراحات الظاهرة", style = AppType.Label, color = p.sub)
-                        Text(ltr("${appPrefs.itemsSuggestionsLimit}"), style = AppType.Numeral, color = p.accentText)
+                        Text(ltr("${Math.round(sliderVal)}"), style = AppType.Numeral, color = p.accentText)
                     }
                     Slider(
-                        value = appPrefs.itemsSuggestionsLimit.toFloat(),
-                        onValueChange = { appPrefs.updateItemsSuggestionsLimit(Math.round(it)) },
+                        value = sliderVal,
+                        onValueChange = { sliderVal = it },
+                        onValueChangeFinished = { appPrefs.updateItemsSuggestionsLimit(Math.round(sliderVal)) },
                         valueRange = SuggestionLimitUtils.MIN.toFloat()..SuggestionLimitUtils.MAX.toFloat(),
                         steps = SuggestionLimitUtils.MAX - SuggestionLimitUtils.MIN - 1,
                         colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent),
@@ -443,7 +449,7 @@ fun DataSettingsScreen(
     val p = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val dbxState by DropboxSyncManager.uiState.collectAsState()
+    val dbxState by DropboxSyncManager.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { DropboxSyncManager.refreshState(context) }
     val trashCount = (data?.records?.count { it.deletedAt > 0 } ?: 0) + (data?.jobs?.count { it.deletedAt > 0 } ?: 0)
     val backupOverdue = appPrefs.isManualBackupOverdue(data)

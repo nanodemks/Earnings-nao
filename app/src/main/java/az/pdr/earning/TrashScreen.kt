@@ -71,12 +71,22 @@ fun TrashScreen(
 
     fun restoreJob(row: JobRow) {
         scope.launch {
+            val prevLinked = if (row.remote && row.rid != 0L && row.batch == 0L) {
+                data?.records?.firstOrNull { it.oldId == row.rid }
+            } else {
+                null
+            }
             runCatching { withContext(Dispatchers.IO) { Store.restoreJob(context, row.n) } }
                 .onSuccess {
                     onDataChanged()
                     shifts.undo = Undo("استُعيد العنصر") {
                         scope.launch {
-                            withContext(Dispatchers.IO) { Store.putJob(context, row) }
+                            withContext(Dispatchers.IO) {
+                                Store.putJob(context, row)
+                                if (prevLinked != null) {
+                                    Store.put(context, prevLinked)
+                                }
+                            }
                             onDataChanged()
                         }
                     }
@@ -348,8 +358,15 @@ private fun TrashItemCard(
                         Text("حُذف في ${ltr(deletedDate)}", style = AppType.Label.tabular(), color = p.sub, modifier = Modifier.weight(1f))
                     }
                     if (daysLeft != null) {
+                        val remainText = when {
+                            daysLeft <= 0 -> "يُحذف اليوم"
+                            daysLeft == 1 -> "متبقٍ يوم واحد"
+                            daysLeft == 2 -> "متبقٍ يومان"
+                            daysLeft in 3..10 -> "متبقٍ ${ltr("$daysLeft")} أيام"
+                            else -> "متبقٍ ${ltr("$daysLeft")} يوماً"
+                        }
                         Text(
-                            if (daysLeft <= 0) "يُحذف اليوم" else "متبقٍ ${ltr("$daysLeft")} يوم",
+                            remainText,
                             style = AppType.Label.tabular().copy(fontWeight = FontWeight.Bold),
                             color = if (daysLeft <= 5) p.red else p.sub
                         )

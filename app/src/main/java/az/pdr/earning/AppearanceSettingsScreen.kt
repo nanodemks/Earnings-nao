@@ -151,7 +151,12 @@ fun AppearanceSettingsScreen(
                         contentColor = if (selected) p.onAccent else p.ink
                     ) {
                         Box(Modifier.padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                            Text(mode.label, style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                            Text(
+                                mode.label,
+                                style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -183,7 +188,12 @@ fun AppearanceSettingsScreen(
                                 contentColor = if (selected) p.onAccent else p.ink
                             ) {
                                 Box(Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                                    Text(mode.label, style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        mode.label,
+                                        style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -257,9 +267,11 @@ fun AppearanceSettingsScreen(
                 Text("حجم الخط (فوق إعداد النظام)", style = AppType.Body.copy(fontWeight = FontWeight.Bold), color = p.ink)
                 Text(ltr("${appPrefs.fontScalePct}%"), style = AppType.Numeral, color = p.accentText)
             }
+            var fontDraftPct by remember(appPrefs.fontScalePct) { mutableIntStateOf(appPrefs.fontScalePct) }
             Slider(
-                value = appPrefs.fontScalePct.toFloat(),
-                onValueChange = { appPrefs.updateFontScale(Math.round(it / 5f) * 5) },
+                value = fontDraftPct.toFloat(),
+                onValueChange = { fontDraftPct = Math.round(it / 5f) * 5 },
+                onValueChangeFinished = { appPrefs.updateFontScale(fontDraftPct) },
                 valueRange = FontScaleUtils.MIN_PCT.toFloat()..FontScaleUtils.MAX_PCT.toFloat(),
                 steps = (FontScaleUtils.MAX_PCT - FontScaleUtils.MIN_PCT) / 5 - 1,
                 colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent),
@@ -348,7 +360,12 @@ fun AppearanceSettingsScreen(
                         contentColor = if (selected) p.onAccent else p.ink
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(level.label, style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                            Text(
+                                level.label,
+                                style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -377,9 +394,9 @@ fun AppearanceSettingsScreen(
             title = { Text("لون مخصص", style = AppType.Section) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    var r by remember(hexDraft) { mutableFloatStateOf(((parsed ?: 0xFF2C6E69.toInt()) ushr 16 and 0xFF).toFloat()) }
-                    var g by remember(hexDraft) { mutableFloatStateOf(((parsed ?: 0xFF2C6E69.toInt()) ushr 8 and 0xFF).toFloat()) }
-                    var b by remember(hexDraft) { mutableFloatStateOf(((parsed ?: 0xFF2C6E69.toInt()) and 0xFF).toFloat()) }
+                    var r by remember(showCustomDialog) { mutableFloatStateOf(((parsed ?: 0xFF2C6E69.toInt()) ushr 16 and 0xFF).toFloat()) }
+                    var g by remember(showCustomDialog) { mutableFloatStateOf(((parsed ?: 0xFF2C6E69.toInt()) ushr 8 and 0xFF).toFloat()) }
+                    var b by remember(showCustomDialog) { mutableFloatStateOf(((parsed ?: 0xFF2C6E69.toInt()) and 0xFF).toFloat()) }
                     fun updateFromRgb() {
                         val argb = (0xFF shl 24) or (r.toInt() shl 16) or (g.toInt() shl 8) or b.toInt()
                         hexDraft = AppColorPalette.formatHexColor(argb)
@@ -400,7 +417,14 @@ fun AppearanceSettingsScreen(
                     }
                     OutlinedTextField(
                         value = hexDraft,
-                        onValueChange = { hexDraft = it.take(7) },
+                        onValueChange = { raw ->
+                            hexDraft = raw.take(7)
+                            AppColorPalette.parseHexColor(raw)?.let { c ->
+                                r = ((c ushr 16) and 0xFF).toFloat()
+                                g = ((c ushr 8) and 0xFF).toFloat()
+                                b = (c and 0xFF).toFloat()
+                            }
+                        },
                         singleLine = true,
                         label = { Text("رمز اللون (HEX)") },
                         placeholder = { Text("#2C6E69") },

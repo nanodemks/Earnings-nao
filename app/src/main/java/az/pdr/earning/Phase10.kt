@@ -176,7 +176,7 @@ object WidgetLogic {
         val endStr = endTimeObj.format(hmFmt)
         val rawElapsedMins = maxOf(0L, (nowMs - shift.began()) / 60_000L).toDouble()
         val rawBreakMins = shift.breakMins(nowMs).coerceAtLeast(0.0)
-        val safeBreakMins = if (rawBreakMins >= rawElapsedMins) 0.0 else rawBreakMins
+        val safeBreakMins = rawBreakMins.coerceAtMost(rawElapsedMins)
         val netMins = maxOf(0.0, rawElapsedMins - safeBreakMins)
         val roundedBreak = kotlin.math.round(safeBreakMins * 10.0) / 10.0
         val roundedNetMins = kotlin.math.round(netMins * 10.0) / 10.0

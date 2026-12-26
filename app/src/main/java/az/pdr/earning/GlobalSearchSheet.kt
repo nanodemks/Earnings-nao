@@ -124,7 +124,9 @@ fun GlobalSearchSheet(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    GlobalSearchFilter.entries.forEach { item ->
+                    GlobalSearchFilter.entries
+                        .filter { includeJobs || it != GlobalSearchFilter.JOBS }
+                        .forEach { item ->
                         val selected = filter == item
                         Surface(
                             onClick = { filterName = item.name },

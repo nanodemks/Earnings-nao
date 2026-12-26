@@ -132,7 +132,7 @@ internal object ShareFormatter {
 
     private fun totalsBlock(records: List<RecordRow>, currency: String, hideCreditNet: Boolean, showNet: Boolean): List<String> {
         val workDays = records.asSequence().filter { it.type == "work" }.map { it.date }.toSet().size
-        val mins = Money.totalMinutes(records).toInt()
+        val mins = kotlin.math.round(Money.totalMinutes(records)).toInt()
         val workCents = Money.workTotalCents(records)
         val remoteCents = Money.remoteWorkCents(records)
         val advCents = Money.advancesCents(records)
@@ -158,7 +158,7 @@ internal object ShareFormatter {
                 val range = if (r.startTime.isNotBlank() && r.endTime.isNotBlank()) {
                     "${ltr("${r.startTime}–${r.endTime}")} • "
                 } else ""
-                "💰 ${bold(Money.format(pay(r), currency))} • $range${formatDuration(r.mins.toInt())}$note"
+                "💰 ${bold(Money.format(pay(r), currency))} • $range${formatDuration(kotlin.math.round(r.mins).toInt())}$note"
             }
         }
     }
@@ -486,7 +486,7 @@ internal object ShareFormatter {
                         PdfEntry(
                             date = r.date,
                             title = "عمل بالمحل",
-                            detail = "${ltr(span)}${formatDuration(r.mins.toInt())}$notePart",
+                            detail = "${ltr(span)}${formatDuration(kotlin.math.round(r.mins).toInt())}$notePart",
                             amount = Money.format(pay(r), req.currency),
                             tone = PdfTone.POSITIVE
                         )
@@ -535,8 +535,10 @@ internal object ShareFormatter {
     fun csvCell(value: Any?): String {
         var s = value?.toString() ?: ""
         if (s.isNotEmpty()) {
-            val first = s[0]
-            val dangerous = first == '=' || first == '+' || first == '@' || first == '\t' || first == '\r' || first == '-'
+            val trimmedStart = s.trimStart()
+            val first = trimmedStart.firstOrNull()
+            val dangerous = first == '=' || first == '+' || first == '@' || first == '-' ||
+                s[0] == '\t' || s[0] == '\r'
             if (dangerous && !numericRegex.matches(s.trim())) {
                 s = "'$s"
             }

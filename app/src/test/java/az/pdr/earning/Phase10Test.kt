@@ -53,15 +53,15 @@ class Phase10Test {
     @Test
     fun checkoutRecordCrossesMidnightAndClampsExcessBreak() {
         val shift = Shift(date = "2026-12-25", start = "22:00", brk = 200.0, breakAt = 0L)
-        val endMs = ms(2026, 12, 26, 1, 0) // 3h = 180m; break 200m exceeds duration -> clamped to 0
+        val endMs = ms(2026, 12, 26, 1, 0) // 3h = 180m; break 200m exceeds duration -> clamped to 180m
         val rec = WidgetLogic.computeCheckoutRecord(shift, endMs, rate = 10, zoneId = zone)
 
         assertEquals("2026-12-25", rec.date)
         assertEquals("22:00", rec.startTime)
         assertEquals("01:00", rec.endTime)
-        assertEquals(0.0, rec.brk, 0.01)
-        assertEquals(180.0, rec.mins, 0.01)
-        assertEquals(3000L, rec.cents)
+        assertEquals(180.0, rec.brk, 0.01)
+        assertEquals(0.0, rec.mins, 0.01)
+        assertEquals(0L, rec.cents)
     }
 
     @Test

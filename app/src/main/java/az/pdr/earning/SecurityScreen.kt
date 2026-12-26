@@ -21,10 +21,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.ceil
 
 @Composable
 fun SecurityScreen(
@@ -183,8 +185,13 @@ fun SecurityScreen(
                                 color = if (selected) p.ink else p.chip,
                                 contentColor = if (selected) p.bg else p.ink
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(label, style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                    Text(
+                                        label,
+                                        style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -258,7 +265,7 @@ fun SecurityScreen(
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().testTag("security_old_pin_input")
                         )
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -289,7 +296,7 @@ fun SecurityScreen(
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("security_new_pin_input")
                     )
                     OutlinedTextField(
                         value = confirmPin,
@@ -298,7 +305,7 @@ fun SecurityScreen(
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("security_confirm_pin_input")
                     )
                     if (pinError.isNotEmpty()) {
                         Text(pinError, style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.red)
@@ -308,8 +315,14 @@ fun SecurityScreen(
             confirmButton = {
                 TextButton(
                     enabled = !busy,
+                    modifier = Modifier.testTag("security_save_pin_confirm"),
                     onClick = {
+                        val remainMs = securityPrefs.pinLockUntilMs - System.currentTimeMillis()
                         when {
+                            securityPrefs.hasPin && remainMs > 0L -> {
+                                val sec = ceil(remainMs / 1000.0).toInt()
+                                pinError = "محاولات كثيرة. انتظر ${ltr("$sec")} ثانية"
+                            }
                             newPin.length != targetLen -> pinError = "أدخل $targetLen أرقام بالضبط"
                             newPin != confirmPin -> pinError = "الرمزان غير متطابقين"
                             else -> {
@@ -321,18 +334,30 @@ fun SecurityScreen(
                                         PinCrypto.verify(old, securityPrefs.pinHash)
                                     }
                                     if (!oldOk) {
+                                        val wait = securityPrefs.recordPinFailure()
                                         busy = false
-                                        pinError = "الرمز الحالي غير صحيح"
+                                        pinError = if (wait > 0) {
+                                            "5 محاولات خاطئة. انتظر ${ltr("$wait")} ثانية"
+                                        } else {
+                                            "الرمز الحالي غير صحيح"
+                                        }
                                     } else {
+                                        securityPrefs.resetPinFailures()
                                         val hash = withContext(Dispatchers.Default) { PinCrypto.hash(next) }
                                         securityPrefs.savePinHash(hash)
-                                        if (!securityPrefs.hideRecents) {
+                                        val enabledRecentsGuard = !securityPrefs.hideRecents
+                                        if (enabledRecentsGuard) {
                                             securityPrefs.updateHideRecents(true)
                                         }
                                         busy = false
                                         showPinDialog = false
                                         onSecurityChanged()
-                                        Toast.makeText(context, "تم حفظ رمز PIN", Toast.LENGTH_SHORT).show()
+                                        val msg = if (enabledRecentsGuard) {
+                                            "تم حفظ رمز PIN وتفعيل إخفاء الشاشة"
+                                        } else {
+                                            "تم حفظ رمز PIN"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     }
                                 }
                             }
@@ -363,7 +388,7 @@ fun SecurityScreen(
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("security_remove_pin_input")
                     )
                     if (pinError.isNotEmpty()) {
                         Text(pinError, style = AppType.Label.copy(fontWeight = FontWeight.Bold), color = p.red)
@@ -373,7 +398,14 @@ fun SecurityScreen(
             confirmButton = {
                 TextButton(
                     enabled = !busy,
+                    modifier = Modifier.testTag("security_remove_pin_confirm"),
                     onClick = {
+                        val remainMs = securityPrefs.pinLockUntilMs - System.currentTimeMillis()
+                        if (remainMs > 0L) {
+                            val sec = ceil(remainMs / 1000.0).toInt()
+                            pinError = "محاولات كثيرة. انتظر ${ltr("$sec")} ثانية"
+                            return@TextButton
+                        }
                         busy = true
                         val old = oldPin
                         scope.launch {
@@ -382,8 +414,14 @@ fun SecurityScreen(
                             }
                             busy = false
                             if (!ok) {
-                                pinError = "الرمز غير صحيح"
+                                val wait = securityPrefs.recordPinFailure()
+                                pinError = if (wait > 0) {
+                                    "5 محاولات خاطئة. انتظر ${ltr("$wait")} ثانية"
+                                } else {
+                                    "الرمز غير صحيح"
+                                }
                             } else {
+                                securityPrefs.resetPinFailures()
                                 securityPrefs.removePin()
                                 showRemoveDialog = false
                                 onSecurityChanged()
