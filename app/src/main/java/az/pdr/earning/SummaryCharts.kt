@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -111,7 +112,8 @@ internal fun WeekHoursChart(comparison: WeekComparison) {
                                 fontWeight = if (bar.isToday) FontWeight.Bold else FontWeight.Normal
                             ),
                             color = if (bar.isToday) p.money else p.sub,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -171,7 +173,12 @@ internal fun BalanceEvolutionChart(
                         contentColor = if (selected) p.bg else p.ink
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                            Text(item.label, style = AppType.Label.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            Text(
+                                item.label,
+                                style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -465,7 +472,8 @@ internal fun WageVsItemsChart(bars: List<DayWageVsItems>) {
                             style = AppType.Label.tabular().copy(fontSize = 10.sp),
                             color = p.sub,
                             textAlign = TextAlign.Center,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

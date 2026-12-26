@@ -311,4 +311,20 @@ internal object PdfExporter {
         context.getSystemService(ClipboardManager::class.java)
             .setPrimaryClip(ClipData.newPlainText(label, text))
     }
+
+    fun shareToWhatsAppDirect(context: Context, rawPhone: String, message: String): Result<Unit> {
+        val url = ShareFormatter.buildWhatsAppUrl(rawPhone, message)
+            ?: return Result.failure(IllegalArgumentException("رقم واتساب صاحب العمل غير صالح"))
+        val uri = android.net.Uri.parse(url)
+        val candidates = listOf("com.whatsapp", "com.whatsapp.w4b", null)
+        for (pkg in candidates) {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                if (pkg != null) setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val started = runCatching { context.startActivity(intent) }.isSuccess
+            if (started) return Result.success(Unit)
+        }
+        return Result.failure(IllegalStateException("تعذر فتح واتساب أو المتصفح على هذا الهاتف"))
+    }
 }

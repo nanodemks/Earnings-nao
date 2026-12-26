@@ -454,20 +454,23 @@ private fun CalendarCell(
                 ltr(Analytics.formatHoursMinutesCompact(cell.hourlyMinutes)),
                 style = AppType.Label.tabular().copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                 color = p.money,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             cell.hasRemote -> Glyph(IconPaths.Home, size = 13.dp, color = p.ink)
             cell.hasAdvance -> Text(
                 "كريدي",
                 style = AppType.Label.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                 color = p.red,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             hasUnlogged -> Text(
                 "واي فاي",
                 style = AppType.Label.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                 color = p.warnInk,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             else -> Spacer(Modifier.height(12.dp))
         }
@@ -502,7 +505,13 @@ private fun LegendItem(label: String, color: Color) {
 @Composable
 private fun MonthMiniStat(label: String, value: String, modifier: Modifier, color: Color = LocalPalette.current.ink) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, style = AppType.Label.copy(fontSize = 11.sp), color = LocalPalette.current.sub, maxLines = 1)
+        Text(
+            label,
+            style = AppType.Label.copy(fontSize = 11.sp),
+            color = LocalPalette.current.sub,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
         Text(
             value,
             style = AppType.Label.tabular().copy(fontWeight = FontWeight.Bold),
@@ -638,7 +647,8 @@ private fun DayDetailSheet(
                                 Text(
                                     "تخطي اليوم",
                                     style = AppType.Label.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -766,8 +776,13 @@ private fun QuickDayBtn(label: String, bg: Color, fg: Color, modifier: Modifier,
         contentColor = fg,
         border = BorderStroke(1.dp, if (bg == LocalPalette.current.green) bg else LocalPalette.current.edge)
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-            Text(label, style = AppType.Label.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
+            Text(
+                label,
+                style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

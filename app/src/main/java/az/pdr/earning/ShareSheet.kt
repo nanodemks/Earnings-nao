@@ -204,6 +204,45 @@ fun ShareSheet(
                 }
             }
 
+            // Direct WhatsApp employer send
+            val savedPhone = appPrefs.employerPhone
+            var showPhoneDialog by remember { mutableStateOf(false) }
+
+            Tap(
+                onClick = {
+                    if (savedPhone.isBlank()) {
+                        showPhoneDialog = true
+                    } else {
+                        val text = resolveFinalText()
+                        val res = PdfExporter.shareToWhatsAppDirect(context, savedPhone, text)
+                        res.onSuccess { onClose() }
+                            .onFailure { err ->
+                                Toast.makeText(context, err.message ?: "تعذر فتح واتساب", Toast.LENGTH_LONG).show()
+                            }
+                    }
+                },
+                color = if (savedPhone.isNotBlank()) p.accent else p.tint,
+                ink = if (savedPhone.isNotBlank()) p.onAccent else p.ink,
+                enabled = !exportingPdf,
+                modifier = Modifier.fillMaxWidth().testTag("share_whatsapp_direct_button")
+            ) {
+                Glyph(
+                    IconPaths.Share,
+                    size = 17.dp,
+                    color = if (savedPhone.isNotBlank()) p.onAccent else p.ink
+                )
+                Text(
+                    if (savedPhone.isNotBlank()) {
+                        "إرسال لصاحب العمل (${ltr(savedPhone)})"
+                    } else {
+                        "حفظ رقم واتساب صاحب العمل للإرسال المباشر"
+                    },
+                    style = AppType.Body.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -278,6 +317,21 @@ fun ShareSheet(
                     Glyph(IconPaths.FileDoc, size = 17.dp, color = p.ink)
                     Text("تصدير PDF", style = AppType.Body.copy(fontWeight = FontWeight.Bold))
                 }
+            }
+
+            if (showPhoneDialog) {
+                EmployerPhoneQuickDialog(
+                    initialPhone = savedPhone,
+                    onSave = { phone ->
+                        val ok = appPrefs.updateEmployerPhone(phone)
+                        if (ok) {
+                            showPhoneDialog = false
+                            Toast.makeText(context, "حُفظ رقم صاحب العمل", Toast.LENGTH_SHORT).show()
+                        }
+                        ok
+                    },
+                    onDismiss = { showPhoneDialog = false }
+                )
             }
         }
     }

@@ -190,7 +190,12 @@ fun SummaryScreen(
                             contentColor = if (selected) p.bg else p.ink
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                Text(m.label, style = AppType.Label.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                                Text(
+                                    m.label,
+                                    style = AppType.Label.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

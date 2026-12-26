@@ -28,6 +28,9 @@ class AppPrefs(context: Context) {
     var customFontFamily by mutableStateOf<FontFamily?>(CustomFontManager.loadFontFamily(appContext))
         private set
 
+    var employerPhone by mutableStateOf(prefs.getString("employer_phone", "").orEmpty())
+        private set
+
     // Non-device settings (synced with Room v3 `settings` table and included in backups)
     var alertHours by mutableIntStateOf(prefs.getInt("alert_hours", 16).coerceIn(8, 24))
         private set
@@ -213,6 +216,19 @@ class AppPrefs(context: Context) {
     fun updateTheme(mode: ThemeMode) {
         themeMode = mode
         prefs.edit().putString("theme", mode.key).apply()
+    }
+
+    fun updateEmployerPhone(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            employerPhone = ""
+            prefs.edit().remove("employer_phone").apply()
+            return true
+        }
+        val normalized = ShareFormatter.normalizeWhatsAppPhone(trimmed) ?: return false
+        employerPhone = "+$normalized"
+        prefs.edit().putString("employer_phone", employerPhone).apply()
+        return true
     }
 
     fun updateAccent(mode: AccentMode, hex: String = accentColorHex) {

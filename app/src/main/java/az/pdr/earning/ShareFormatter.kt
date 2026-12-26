@@ -650,4 +650,38 @@ internal object ShareFormatter {
 
         return "\uFEFF" + sections.joinToString("\r\n\r\n")
     }
+
+    // ---- Direct WhatsApp employer link (digits-only validation, https://wa.me only) ----
+
+    private val phoneSeparatorsRegex = Regex("[\\s\\-().]+")
+    private val digitsOnlyRegex = Regex("^\\d{7,15}$")
+
+    /**
+     * Normalizes a user-entered phone number to international E.164 digits without '+'.
+     * Returns null if invalid or containing unexpected characters.
+     */
+    fun normalizeWhatsAppPhone(raw: String): String? {
+        val cleaned = raw.trim().replace(phoneSeparatorsRegex, "")
+        if (cleaned.isEmpty()) return null
+        val stripped = when {
+            cleaned.startsWith("+") -> cleaned.substring(1)
+            cleaned.startsWith("00") -> cleaned.substring(2)
+            else -> cleaned
+        }
+        return if (digitsOnlyRegex.matches(stripped)) stripped else null
+    }
+
+    fun isValidWhatsAppPhone(raw: String): Boolean = normalizeWhatsAppPhone(raw) != null
+
+    fun needsCountryCodeHint(raw: String): Boolean {
+        val cleaned = raw.trim().replace(phoneSeparatorsRegex, "")
+        return cleaned.startsWith("0") && !cleaned.startsWith("00") && cleaned.length in 8..11
+    }
+
+    fun buildWhatsAppUrl(rawPhone: String, message: String): String? {
+        val digits = normalizeWhatsAppPhone(rawPhone) ?: return null
+        val encodedText = java.net.URLEncoder.encode(message, Charsets.UTF_8.name())
+            .replace("+", "%20")
+        return "https://wa.me/$digits?text=$encodedText"
+    }
 }

@@ -205,6 +205,8 @@ fun WorkSettingsScreen(
                 }
             }
         }
+
+        EmployerWhatsAppCard(appPrefs = appPrefs)
     }
 
     if (showCurrencyDialog) {
@@ -636,3 +638,144 @@ fun AboutSettingsScreen(
         }
     }
 }
+
+@Composable
+private fun EmployerWhatsAppCard(appPrefs: AppPrefs) {
+    val p = LocalPalette.current
+    val context = LocalContext.current
+    val haptic = rememberLightHaptic()
+    var draft by remember(appPrefs.employerPhone) { mutableStateOf(appPrefs.employerPhone) }
+    var errorMsg by remember { mutableStateOf("") }
+    val showCountryHint = draft.isNotBlank() && ShareFormatter.needsCountryCodeHint(draft)
+
+    SettingsCard("واتساب صاحب العمل") {
+        Text(
+            "احفظ رقم صاحب العمل لإرسال الكشف مباشرة من ورقة المشاركة بضغطة واحدة. يُحفظ الرقم على هذا الهاتف فقط.",
+            style = AppType.Label,
+            color = p.sub
+        )
+        OutlinedTextField(
+            value = draft,
+            onValueChange = {
+                draft = it.take(24)
+                errorMsg = ""
+            },
+            singleLine = true,
+            label = { Text("رقم واتساب (مع رمز الدولة)") },
+            placeholder = { Text(ltr("+212600000000")) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            textStyle = AppType.Body.copy(textDirection = TextDirection.Ltr),
+            isError = errorMsg.isNotEmpty(),
+            supportingText = when {
+                errorMsg.isNotEmpty() -> { { Text(errorMsg, color = p.red) } }
+                showCountryHint -> { { Text("يُفضَّل إضافة رمز الدولة (مثل +212) ليعمل رابط واتساب مباشرة.", color = p.sub) } }
+                else -> null
+            },
+            modifier = Modifier.fillMaxWidth().testTag("employer_phone_input")
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Tap(
+                onClick = {
+                    haptic()
+                    if (draft.trim().isNotEmpty() && !ShareFormatter.isValidWhatsAppPhone(draft)) {
+                        errorMsg = "أدخل رقماً صحيحاً (7 إلى 15 رقماً)"
+                    } else if (appPrefs.updateEmployerPhone(draft)) {
+                        errorMsg = ""
+                        draft = appPrefs.employerPhone
+                        Toast.makeText(
+                            context,
+                            if (appPrefs.employerPhone.isEmpty()) "تم مسح الرقم" else "حُفظ رقم صاحب العمل",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        errorMsg = "تعذر حفظ الرقم، تحقق من الصيغة"
+                    }
+                },
+                color = p.accent,
+                ink = p.onAccent,
+                modifier = Modifier.weight(1f).testTag("employer_phone_save_button")
+            ) {
+                Text("حفظ الرقم", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+            }
+            if (appPrefs.employerPhone.isNotBlank()) {
+                Tap(
+                    onClick = {
+                        haptic()
+                        appPrefs.updateEmployerPhone("")
+                        draft = ""
+                        errorMsg = ""
+                        Toast.makeText(context, "تم مسح الرقم", Toast.LENGTH_SHORT).show()
+                    },
+                    color = p.chip,
+                    modifier = Modifier.testTag("employer_phone_clear_button")
+                ) {
+                    Text("مسح", style = AppType.Label.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EmployerPhoneQuickDialog(
+    initialPhone: String,
+    onSave: (String) -> Boolean,
+    onDismiss: () -> Unit
+) {
+    val p = LocalPalette.current
+    var draft by remember(initialPhone) { mutableStateOf(initialPhone) }
+    var errorMsg by remember { mutableStateOf("") }
+    val showCountryHint = draft.isNotBlank() && ShareFormatter.needsCountryCodeHint(draft)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.card,
+        titleContentColor = p.ink,
+        textContentColor = p.ink,
+        title = { Text("رقم واتساب صاحب العمل", style = AppType.Section) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "أدخل الرقم مع رمز الدولة (مثل +212) لفتح المحادثة مباشرة عند مشاركة الكشف.",
+                    style = AppType.Label,
+                    color = p.sub
+                )
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it.take(24)
+                        errorMsg = ""
+                    },
+                    singleLine = true,
+                    label = { Text("رقم واتساب") },
+                    placeholder = { Text(ltr("+212600000000")) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    textStyle = AppType.Body.copy(textDirection = TextDirection.Ltr),
+                    isError = errorMsg.isNotEmpty(),
+                    supportingText = when {
+                        errorMsg.isNotEmpty() -> { { Text(errorMsg, color = p.red) } }
+                        showCountryHint -> { { Text("يُفضَّل إضافة رمز الدولة (مثل +212).", color = p.sub) } }
+                        else -> null
+                    },
+                    modifier = Modifier.fillMaxWidth().testTag("quick_employer_phone_input")
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (draft.trim().isEmpty()) {
+                        errorMsg = "أدخل رقم واتساب صالحاً"
+                    } else if (!onSave(draft)) {
+                        errorMsg = "أدخل رقماً صحيحاً (7 إلى 15 رقماً)"
+                    }
+                },
+                modifier = Modifier.testTag("quick_employer_phone_save")
+            ) { Text("حفظ", color = p.accentText, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء", color = p.sub) }
+        }
+    )
+}
+
